@@ -1,0 +1,8 @@
+# Артефакты сборки
+build/
+kernel/rust/target/
+
+# Образы дисков и логи
+*.img
+*.log
+*.ppm

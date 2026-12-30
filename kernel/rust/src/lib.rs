@@ -1,0 +1,148 @@
+#![allow(suspicious_runtime_symbol_definitions)]
+#![no_std]
+
+extern crate alloc;
+
+pub mod ata;
+pub mod lutumfs;
+pub mod nvme;
+pub mod desktop;
+pub mod explorer;
+pub mod fatal;
+pub mod font;
+pub mod gdt;
+pub mod graphics;
+pub mod heap;
+pub mod idt;
+pub mod io;
+pub mod keyboard;
+pub mod mouse;
+pub mod pci;
+pub mod pmm;
+pub mod serial;
+pub mod sync;
+pub mod sysmon;
+pub mod terminal;
+pub mod timer;
+pub mod vmm;
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+
+#[no_mangle]
+pub extern "C" fn kmain() -> ! {
+    serial::init();
+    gdt::init();
+    idt::init();
+    pmm::init_from_e820();
+    heap::ALLOCATOR.init();
+    timer::init(100);
+    terminal::init();
+    ata::init();
+    nvme::init();
+    lutumfs::init();
+    explorer::init();
+    sysmon::init();
+
+    if let Some((width, height)) = graphics::init() {
+        mouse::init(width, height);
+        desktop::init(width, height);
+    }
+
+    unsafe {
+        asm!("sti", options(nomem, nostack));
+    }
+
+    loop {
+        let mut term_dirty = terminal::take_dirty();
+        while let Some(ev) = keyboard::pop_event() {
+            if desktop::is_terminal_open() && terminal::handle_key_event(ev) {
+                term_dirty = true;
+            }
+        }
+
+        let (mx, my, left_btn, wheel_delta, mouse_changed) = mouse::take_state();
+        desktop::render(mx, my, left_btn, wheel_delta, mouse_changed, term_dirty);
+
+        unsafe {
+            asm!("hlt", options(nomem, nostack));
+        }
+    }
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    fatal::report_panic(info)
+}
+
+// Функции работы с памятью реализованы через строковые инструкции CPU.
+// Rust-циклы здесь опасны: LLVM может сам превратить цикл в вызов memcpy
+// и получить бесконечную рекурсию.
+
+#[no_mangle]
+pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    asm!(
+        "rep movsb",
+        inout("rdi") dest => _,
+        inout("rsi") src => _,
+        inout("rcx") n => _,
+        options(nostack, preserves_flags)
+    );
+    dest
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    if n == 0 {
+        return dest;
+    }
+    let d = dest as usize;
+    let s = src as usize;
+    if d > s && d < s + n {
+        // Перекрытие: копируем с конца в начало
+        asm!(
+            "std",
+            "rep movsb",
+            "cld",
+            inout("rdi") dest.add(n - 1) => _,
+            inout("rsi") src.add(n - 1) => _,
+            inout("rcx") n => _,
+            options(nostack)
+        );
+    } else {
+        asm!(
+            "rep movsb",
+            inout("rdi") dest => _,
+            inout("rsi") src => _,
+            inout("rcx") n => _,
+            options(nostack, preserves_flags)
+        );
+    }
+    dest
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn memset(s: *mut u8, c: i32, n: usize) -> *mut u8 {
+    asm!(
+        "rep stosb",
+        inout("rdi") s => _,
+        inout("rcx") n => _,
+        in("al") c as u8,
+        options(nostack, preserves_flags)
+    );
+    s
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn memcmp(s1: *const u8, s2: *const u8, n: usize) -> i32 {
+    let mut i = 0;
+    while i < n {
+        let a = core::ptr::read_volatile(s1.add(i));
+        let b = core::ptr::read_volatile(s2.add(i));
+        if a != b {
+            return a as i32 - b as i32;
+        }
+        i += 1;
+    }
+    0
+}
