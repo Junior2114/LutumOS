@@ -104,6 +104,8 @@ init_lm:
     mov gs, ax
     mov ss, ax
 
+    ; DF должен быть 0: иначе rep stosb пойдёт назад и не обнулит BSS.
+    cld
     mov rdi, __bss_start
     mov rcx, __bss_end
     sub rcx, rdi

@@ -9,6 +9,7 @@ pub const TSS_SEL: u16 = 0x28;
 
 const DOUBLE_FAULT_IST_INDEX: usize = 0;
 const IST_STACK_SIZE: usize = 4096 * 2; // 8 КБ аварийного стека
+const RING0_STACK_SIZE: usize = 4096 * 8; // 32 КБ стек ядра для прерываний и syscall из ring 3
 
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
@@ -111,6 +112,12 @@ struct AlignedStack([u8; IST_STACK_SIZE]);
 static TSS: SyncCell<TaskStateSegment> = SyncCell::new(TaskStateSegment::new());
 static DOUBLE_FAULT_STACK: SyncCell<AlignedStack> = SyncCell::new(AlignedStack([0; IST_STACK_SIZE]));
 
+#[repr(align(16))]
+#[allow(dead_code)]
+struct Ring0Stack([u8; RING0_STACK_SIZE]);
+
+static RING0_STACK: SyncCell<Ring0Stack> = SyncCell::new(Ring0Stack([0; RING0_STACK_SIZE]));
+
 static GDT: SyncCell<GdtTable> = SyncCell::new(GdtTable {
     null: GdtEntry::null(),
     // 0x9A = Present | Ring 0 | Code | Exec/Read, 0x20 = Long Mode (L=1)
@@ -141,7 +148,8 @@ pub fn init() {
         let stack_start = DOUBLE_FAULT_STACK.get() as u64;
         let stack_end = stack_start + IST_STACK_SIZE as u64;
         tss.ist[DOUBLE_FAULT_IST_INDEX] = stack_end;
-        tss.rsp0 = 0x90000;
+        // RSP0 — стек ядра, на который CPU переключается при входе из ring 3.
+        tss.rsp0 = RING0_STACK.get() as u64 + RING0_STACK_SIZE as u64;
 
         let tss_addr = tss as *const TaskStateSegment as u64;
         let tss_limit = (core::mem::size_of::<TaskStateSegment>() - 1) as u16;

@@ -43,7 +43,7 @@ impl fmt::Write for FixedBuf {
     }
 }
 
-fn exception_name(int_no: u64) -> &'static str {
+pub fn exception_name(int_no: u64) -> &'static str {
     match int_no {
         0 => "Division by zero (#DE)",
         1 => "Debug (#DB)",

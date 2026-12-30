@@ -1,7 +1,7 @@
 use crate::fatal;
 use crate::io::outb;
 use crate::sync::SyncCell;
-use crate::{keyboard, mouse, timer};
+use crate::{keyboard, mouse, serial, terminal, timer, user};
 
 const IDT_ENTRIES: usize = 256;
 const KERNEL_CODE_SEG: u16 = 0x08;
@@ -72,6 +72,8 @@ extern "C" {
     fn irq4();  fn irq5();  fn irq6();  fn irq7();
     fn irq8();  fn irq9();  fn irq10(); fn irq11();
     fn irq12(); fn irq13(); fn irq14(); fn irq15();
+
+    fn syscall_isr();
 }
 
 unsafe fn set_gate(num: usize, handler: unsafe extern "C" fn(), flags: u8) {
@@ -106,6 +108,25 @@ unsafe fn pic_remap() {
 
 #[no_mangle]
 pub extern "C" fn rust_isr_handler(frame: &InterruptFrame) {
+    // Исключение из ring 3 не должно ронять ядро: завершаем пользовательскую задачу.
+    if (frame.cs & 3) == 3 {
+        let cr2: u64;
+        unsafe {
+            core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack));
+        }
+        let msg = alloc::format!(
+            "[ring3] fault: vector {} ({}) err=0x{:x} rip=0x{:x} cr2=0x{:x}. Task killed, kernel continues.",
+            frame.int_no,
+            fatal::exception_name(frame.int_no),
+            frame.err_code,
+            frame.rip,
+            cr2
+        );
+        serial::write_str(&msg);
+        serial::write_str("\n");
+        terminal::println_colored(&msg, terminal::COL_FG_RED);
+        user::exit_to_kernel(-1);
+    }
     fatal::report_exception(
         frame.int_no,
         frame.err_code,
@@ -113,6 +134,12 @@ pub extern "C" fn rust_isr_handler(frame: &InterruptFrame) {
         frame.rsp,
         frame.rflags,
     )
+}
+
+#[no_mangle]
+pub extern "C" fn rust_syscall_handler(frame: &mut InterruptFrame) {
+    let result = crate::syscall::dispatch(frame.rax, frame.rdi, frame.rsi, frame.rdx, frame.r10);
+    frame.rax = result;
 }
 
 #[no_mangle]
@@ -153,6 +180,9 @@ pub fn init() {
         for (i, &handler) in irqs.iter().enumerate() {
             set_gate(32 + i, handler, 0x8E);
         }
+
+        // Системный вызов int 0x80: шлюз доступен из ring 3 (DPL = 3).
+        set_gate(128, syscall_isr, 0xEE);
 
         let ptr = &mut *IDTP.get();
         ptr.limit = (core::mem::size_of::<[IdtEntry; IDT_ENTRIES]>() - 1) as u16;

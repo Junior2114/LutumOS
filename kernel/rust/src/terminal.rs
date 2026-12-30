@@ -519,7 +519,8 @@ fn execute_command(line: &str) {
     match args[0] {
         "help" | "помощь" => {
             println_colored("Доступные команды LutumOS:", COL_FG_CYAN);
-            println("  test        - Запустить все 18 тестов подсистем ядра");
+            println("  test        - Запустить все 19 тестов подсистем ядра");
+            println("  ring3       - Запустить пользовательскую программу (ring 3 + syscalls)");
             println("  ls / cd / pwd / mkdir - Навигация по папкам LutumFS");
             println("  cat / touch / write / rm - Работа с файлами на диске");
             println("  df / mkfs   - Статистика и форматирование LutumFS");
@@ -558,6 +559,17 @@ fn execute_command(line: &str) {
             }
         }
         "test" => run_self_tests(),
+        "ring3" | "user" => {
+            println_colored("[ring3] Запуск пользовательской программы (ring 3)...", COL_FG_CYAN);
+            let code = crate::user::run_demo();
+            if code == 0 {
+                println_colored("[ring3] Программа завершилась с кодом 0.", COL_FG_GREEN);
+            } else {
+                print("[ring3] Код возврата: ");
+                print_u64(code as u64);
+                println("");
+            }
+        }
         "lspci" => {
             let devices = pci::scan_bus();
             print_colored("Найдено устройств PCI: ", COL_FG_CYAN);
@@ -1006,7 +1018,7 @@ fn print_test_status(passed: bool) {
 pub fn run_self_tests() {
     println_colored("Запуск самодиагностики ядра LutumOS...", COL_FG_CYAN);
     let mut passed = 0u64;
-    let total = 18u64;
+    let total = 19u64;
 
     print("  1. CPU Long Mode, Paging & IF   ... ");
     let r1 = {
@@ -1277,6 +1289,23 @@ pub fn run_self_tests() {
     };
     if r18 { passed += 1; }
     print_test_status(r18);
+
+    print(" 19. Ring 3, syscalls               ... ");
+    let r19 = {
+        let code = crate::user::run_demo();
+        let file_ok = lutumfs::read_file_in(ROOT_INODE, "/Users/from_ring3.txt")
+            .map(|d| d.starts_with(b"Hello from ring 3!"))
+            .unwrap_or(false);
+        let kernel_supervisor_only = vmm::virt_flags(0x10000)
+            .map(|f| (f & vmm::PAGE_USER) == 0)
+            .unwrap_or(false);
+        let user_page_ok = vmm::virt_flags(crate::user::USER_BASE)
+            .map(|f| (f & vmm::PAGE_USER) != 0)
+            .unwrap_or(false);
+        code == 0 && file_ok && kernel_supervisor_only && user_page_ok
+    };
+    if r19 { passed += 1; }
+    print_test_status(r19);
 
     print("Итог: ");
     let res_col = if passed == total { COL_FG_GREEN } else { COL_FG_RED };

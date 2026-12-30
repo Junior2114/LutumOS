@@ -21,9 +21,11 @@ pub mod pci;
 pub mod pmm;
 pub mod serial;
 pub mod sync;
+pub mod syscall;
 pub mod sysmon;
 pub mod terminal;
 pub mod timer;
+pub mod user;
 pub mod vmm;
 
 use core::arch::asm;
@@ -48,6 +50,11 @@ pub extern "C" fn kmain() -> ! {
         mouse::init(width, height);
         desktop::init(width, height);
     }
+
+    // Демонстрация: запускаем пользовательскую программу в ring 3.
+    // Она работает до sti: прерывания в ring 3 запрещены, управление
+    // возвращается в ядро по системному вызову exit.
+    let _ = user::run_demo();
 
     unsafe {
         asm!("sti", options(nomem, nostack));

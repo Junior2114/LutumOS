@@ -37,8 +37,9 @@ SECTIONS {
         *(.note*)
     }
 
-    /* Таблицы страниц загрузчика и стек лежат на 0x1F0000..0x1FFFFF.
-       Ядро вместе с BSS не должно до них дотянуться. */
+    /* BSS должен остаться ниже 0xA0000: там начинается область VGA/BIOS,
+       а не обычная RAM. Таблицы страниц загрузчика лежат на 0x1F0000. */
+    ASSERT(__bss_end <= 0x9F000, "Kernel with BSS overlaps legacy VGA/BIOS memory at 0xA0000")
     ASSERT(__bss_end <= 0x1F0000, "Kernel with BSS overlaps boot page tables at 0x1F0000")
     ASSERT(ADDR(.text) == 0x10000, "Kernel must start at 0x10000")
 }

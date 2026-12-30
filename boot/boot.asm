@@ -15,6 +15,7 @@ MAX_CHUNK      equ 127       ; максимум секторов за один �
 
 start:
     cli
+    cld
     xor ax, ax
     mov ds, ax
     mov es, ax

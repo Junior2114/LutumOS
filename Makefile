@@ -12,12 +12,14 @@ LDFLAGS = -m elf_x86_64 -no-pie --no-warn-rwx-segments -T linker.ld
 IMAGE = $(BUILD_DIR)/os-image.bin
 LOG = $(BUILD_DIR)/qemu.log
 
-# Загрузчик грузит ядро с 0x10000 в реальном режиме: максимум до 0x100000.
-KERNEL_MAX_SIZE = 983040
+# Загрузчик грузит ядро с 0x10000 в реальном режиме. Область 0xA0000 — это
+# VGA/BIOS, а не RAM. Поэтому ядро не должно заходить дальше 0x9F000.
+KERNEL_MAX_SIZE = 585728
 
 ASM_SRCS = $(wildcard kernel/*.asm)
 OBJS     = $(patsubst kernel/%.asm,$(BUILD_DIR)/%.o,$(ASM_SRCS))
 RUST_LIB = kernel/rust/target/x86_64-unknown-none/release/liblutum_kernel.a
+USER_BIN = user/build/user.bin
 
 all: $(IMAGE)
 
@@ -27,7 +29,14 @@ $(BUILD_DIR):
 $(BUILD_DIR)/%.o: kernel/%.asm | $(BUILD_DIR)
 	$(ASM) -f elf64 $< -o $@
 
-$(RUST_LIB): $(wildcard kernel/rust/src/*.rs) $(wildcard kernel/rust/src/*/*.rs) kernel/rust/Cargo.toml kernel/rust/.cargo/config.toml
+# Пользовательская программа для ring 3 встраивается в ядро через include_bytes!
+$(USER_BIN): $(wildcard user/src/*.rs) user/Cargo.toml user/.cargo/config.toml user/linker.ld
+	mkdir -p user/build
+	cd user && $(CARGO) build --release --target x86_64-unknown-none
+	$(OBJCOPY) -O binary user/target/x86_64-unknown-none/release/user $@
+
+$(RUST_LIB): $(wildcard kernel/rust/src/*.rs) $(wildcard kernel/rust/src/*/*.rs) kernel/rust/Cargo.toml kernel/rust/.cargo/config.toml $(USER_BIN)
+	touch kernel/rust/src/user.rs
 	cd kernel/rust && $(CARGO) build --release --target x86_64-unknown-none
 
 $(BUILD_DIR)/kernel.elf: $(OBJS) $(RUST_LIB) linker.ld | $(BUILD_DIR)
@@ -37,8 +46,8 @@ $(BUILD_DIR)/kernel.bin: $(BUILD_DIR)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 	@size=$$(stat -c%s $@); \
 	if [ $$size -gt $(KERNEL_MAX_SIZE) ]; then \
-		echo "ОШИБКА: kernel.bin = $$size байт, максимум $(KERNEL_MAX_SIZE) (960 КБ)."; \
-		echo "Загрузчик загружает ядро только в 0x10000..0x100000."; \
+		echo "ОШИБКА: kernel.bin = $$size байт, максимум $(KERNEL_MAX_SIZE) (572 КБ)."; \
+		echo "Ядро загружается в 0x10000..0x9F000: дальше начинается VGA/BIOS."; \
 		rm -f $@; exit 1; \
 	fi
 
@@ -74,6 +83,8 @@ debug: $(IMAGE)
 clean:
 	rm -rf $(BUILD_DIR)
 	cd kernel/rust && $(CARGO) clean
+	cd user && $(CARGO) clean
+	rm -rf user/build
 
 .PHONY: all run debug clean run-real-disk
 
