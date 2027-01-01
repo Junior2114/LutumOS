@@ -291,7 +291,7 @@ fn populate_system_tree() {
         let _ = write_file_in(
             sys_id,
             "drivers.inf",
-            b"[Loaded Drivers]\n1. ps2_kbd (EN/RU)\n2. ps2_mouse\n3. ata_pio (LBA28/48)\n4. pcie_nvme (DMA)\n5. vesa_fb (1280x720)\n",
+            b"[Loaded Drivers]\n1. ps2_kbd (EN/RU)\n2. ps2_mouse\n3. ata_pio (LBA28/48)\n4. pcie_nvme (DMA)\n5. vesa_fb (1920x1080)\n",
         );
     }
 

@@ -364,8 +364,8 @@ struct DesktopState {
 }
 
 static DESKTOP: SpinMutex<DesktopState> = SpinMutex::new(DesktopState {
-    width: 1280,
-    height: 720,
+    width: 1920,
+    height: 1080,
     prev_left_btn: false,
     last_tick: 0,
     last_rendered_sec: u64::MAX,

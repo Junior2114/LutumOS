@@ -134,7 +134,7 @@ setup_vbe:
     cmp ax, 0x004F
     jne vbe_error
 
-    ; DISPI: 1280x720x32
+    ; DISPI: 1920x1080x32
     mov dx, 0x01CE
     mov ax, 1
     out dx, ax

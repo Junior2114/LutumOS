@@ -6,8 +6,15 @@
 //! - `yield_now()` переключает контекст, если есть готовая задача или
 //!   установлен флаг `NEED_RESCHED`.
 //! - `sleep(ticks)` блокирует текущую задачу на указанное число тиков.
+//!
+//! Состояние планировщика защищено `IrqMutex`: пока идёт работа с таблицей
+//! задач, прерывания отключены, поэтому гонок с таймером нет. Блокировка
+//! снимается до переключения стека; `sched_switch` пишет RSP текущей задачи
+//! напрямую в её атомарное поле.
 
+use crate::sync::IrqMutex;
 use alloc::vec::Vec;
+use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const STACK_SIZE: usize = 16 * 1024;
@@ -25,14 +32,23 @@ pub enum TaskState {
 pub struct Task {
     pub id: u64,
     pub state: TaskState,
-    pub rsp: u64,
-    pub stack: Vec<u8>,
-    pub wake_at: u64, // тик, на котором задача проснётся (для Blocked)
+    rsp: AtomicU64,
+    _stack: Vec<u8>,
+    wake_at: u64, // тик, на котором задача проснётся (для Blocked)
 }
 
-static mut TASKS: [Option<Task>; MAX_TASKS] = [const { None }; MAX_TASKS];
-static mut CURRENT: usize = 0;
-static mut TASK_COUNT: usize = 0;
+struct Scheduler {
+    tasks: [Option<Task>; MAX_TASKS],
+    current: usize,
+    count: usize,
+}
+
+static SCHED: IrqMutex<Scheduler> = IrqMutex::new(Scheduler {
+    tasks: [const { None }; MAX_TASKS],
+    current: 0,
+    count: 0,
+});
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static QUANTUM_LEFT: AtomicU64 = AtomicU64::new(QUANTUM);
 static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
@@ -42,7 +58,7 @@ static TICKS: AtomicU64 = AtomicU64::new(0);
 #[inline(never)]
 pub extern "C" fn sched_switch(old_rsp_ptr: *mut u64, new_rsp: u64) {
     unsafe {
-        core::arch::asm!(
+        asm!(
             "push rbx",
             "push rbp",
             "push r12",
@@ -65,36 +81,44 @@ pub extern "C" fn sched_switch(old_rsp_ptr: *mut u64, new_rsp: u64) {
     }
 }
 
-unsafe fn alloc_task(entry: fn()) -> Option<usize> {
-    for i in 0..MAX_TASKS {
-        if TASKS[i].is_none() {
-            let mut stack = alloc::vec![0u8; STACK_SIZE];
-            let top = (stack.as_mut_ptr() as usize + STACK_SIZE) & !0xF;
-            let mut sp = top;
-            sp -= 8 * 7;
-            let slots = sp as *mut u64;
-            for k in 0..6 {
-                slots.add(k).write(0);
-            }
-            slots.add(6).write(entry as usize as u64);
-            let task = Task {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                state: TaskState::Ready,
-                rsp: sp as u64,
-                stack,
-                wake_at: 0,
-            };
-            TASKS[i] = Some(task);
-            TASK_COUNT += 1;
-            return Some(i);
+fn build_task(entry: fn(), id: u64, state: TaskState) -> Task {
+    let mut stack = alloc::vec![0u8; STACK_SIZE];
+    let top = (stack.as_mut_ptr() as usize + STACK_SIZE) & !0xF;
+    let mut sp = top;
+    sp -= 8 * 7;
+    let slots = sp as *mut u64;
+    unsafe {
+        for k in 0..6 {
+            slots.add(k).write(0);
         }
+        slots.add(6).write(entry as usize as u64);
     }
-    None
+    Task {
+        id,
+        state,
+        rsp: AtomicU64::new(sp as u64),
+        _stack: stack,
+        wake_at: 0,
+    }
 }
 
 pub fn spawn(entry: fn()) {
-    unsafe {
-        alloc_task(entry);
+    let mut s = SCHED.lock();
+    for i in 0..MAX_TASKS {
+        if s.tasks[i].is_none() {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            s.tasks[i] = Some(build_task(entry, id, TaskState::Ready));
+            s.count += 1;
+            return;
+        }
+    }
+}
+
+fn wake_expired(s: &mut Scheduler, now: u64) {
+    for task in s.tasks.iter_mut().flatten() {
+        if task.state == TaskState::Blocked && now >= task.wake_at {
+            task.state = TaskState::Ready;
+        }
     }
 }
 
@@ -111,15 +135,8 @@ pub fn tick() {
     }
     // Будим задачи, чей срок сна истёк.
     let now = TICKS.load(Ordering::Relaxed);
-    unsafe {
-        for i in 0..MAX_TASKS {
-            if let Some(t) = &mut TASKS[i] {
-                if t.state == TaskState::Blocked && now >= t.wake_at {
-                    t.state = TaskState::Ready;
-                }
-            }
-        }
-    }
+    let mut s = SCHED.lock();
+    wake_expired(&mut s, now);
 }
 
 pub fn get_ticks() -> u64 {
@@ -127,94 +144,106 @@ pub fn get_ticks() -> u64 {
 }
 
 pub fn yield_now() {
-    unsafe {
+    let now = TICKS.load(Ordering::Relaxed);
+    let switch = {
+        let mut s = SCHED.lock();
         // Будим просроченные задачи (на случай ручного вызова).
-        let now = TICKS.load(Ordering::Relaxed);
-        for i in 0..MAX_TASKS {
-            if let Some(t) = &mut TASKS[i] {
-                if t.state == TaskState::Blocked && now >= t.wake_at {
-                    t.state = TaskState::Ready;
-                }
-            }
-        }
+        wake_expired(&mut s, now);
 
         // Сброс флага.
         NEED_RESCHED.store(false, Ordering::Relaxed);
 
-        let start = CURRENT;
-        let mut next = (CURRENT + 1) % MAX_TASKS;
+        let start = s.current;
+        let mut next = (start + 1) % MAX_TASKS;
         while next != start {
-            if let Some(t) = &TASKS[next] {
-                if t.state == TaskState::Ready {
-                    break;
-                }
+            if matches!(s.tasks[next].as_ref(), Some(t) if t.state == TaskState::Ready) {
+                break;
             }
             next = (next + 1) % MAX_TASKS;
         }
         let other_ready = if next != start {
             true
         } else {
-            TASKS[next].as_ref().map(|t| t.state == TaskState::Ready).unwrap_or(false)
+            matches!(s.tasks[next].as_ref(), Some(t) if t.state == TaskState::Ready)
         };
-        if !other_ready {
-            return;
-        }
-        if next == CURRENT {
+        if !other_ready || next == start {
             return;
         }
 
-        if let Some(t) = &mut TASKS[CURRENT] {
+        if let Some(t) = s.tasks[start].as_mut() {
             if t.state == TaskState::Running {
                 t.state = TaskState::Ready;
             }
         }
-        if let Some(t) = &mut TASKS[next] {
+        if let Some(t) = s.tasks[next].as_mut() {
             t.state = TaskState::Running;
         }
 
-        let old_rsp_ptr = &mut TASKS[CURRENT].as_mut().unwrap().rsp as *mut u64;
-        let new_rsp = TASKS[next].as_ref().unwrap().rsp;
-        CURRENT = next;
+        let old_rsp_ptr = s.tasks[start].as_ref().unwrap().rsp.as_ptr();
+        let new_rsp = s.tasks[next].as_ref().unwrap().rsp.load(Ordering::Relaxed);
+        s.current = next;
         QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
 
-        sched_switch(old_rsp_ptr, new_rsp);
-    }
+        (old_rsp_ptr, new_rsp)
+    };
+
+    // Блокировка снята: прерывания снова разрешены, таймер может идти.
+    sched_switch(switch.0, switch.1);
 }
 
 /// Заблокировать текущую задачу на `ticks` тиков PIT.
 pub fn sleep(ticks: u64) {
-    unsafe {
-        let wake = TICKS.load(Ordering::Relaxed) + ticks.max(1);
-        if let Some(t) = &mut TASKS[CURRENT] {
+    let wake = TICKS.load(Ordering::Relaxed) + ticks.max(1);
+    {
+        let mut s = SCHED.lock();
+        let current = s.current;
+        if let Some(t) = s.tasks[current].as_mut() {
             t.state = TaskState::Blocked;
             t.wake_at = wake;
         }
     }
-    yield_now();
-}
-
-pub fn init() {
-    unsafe {
-        let rsp: u64;
-        core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack));
-        let task = Task {
-            id: 0,
-            state: TaskState::Running,
-            rsp,
-            stack: Vec::new(),
-            wake_at: 0,
+    loop {
+        yield_now();
+        let still_blocked = {
+            let s = SCHED.lock();
+            matches!(
+                s.tasks[s.current].as_ref(),
+                Some(t) if t.state == TaskState::Blocked
+            )
         };
-        TASKS[0] = Some(task);
-        CURRENT = 0;
-        TASK_COUNT = 1;
-        QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+        if !still_blocked {
+            return;
+        }
+        // Других готовых задач нет: ждём тик таймера с разрешёнными прерываниями.
+        unsafe {
+            asm!("sti; hlt; cli", options(nomem, nostack));
+        }
     }
 }
 
+pub fn init() {
+    let rsp: u64;
+    unsafe {
+        asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack));
+    }
+    let mut s = SCHED.lock();
+    s.tasks[0] = Some(Task {
+        id: 0,
+        state: TaskState::Running,
+        rsp: AtomicU64::new(rsp),
+        _stack: Vec::new(),
+        wake_at: 0,
+    });
+    s.current = 0;
+    s.count = 1;
+    QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+}
+
 pub fn task_count() -> usize {
-    unsafe { TASK_COUNT }
+    SCHED.lock().count
 }
 
 pub fn current_id() -> u64 {
-    unsafe { TASKS[CURRENT].as_ref().map(|t| t.id).unwrap_or(0) }
+    let s = SCHED.lock();
+    s.tasks[s.current].as_ref().map(|t| t.id).unwrap_or(0)
 }

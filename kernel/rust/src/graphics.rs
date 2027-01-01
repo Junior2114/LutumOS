@@ -465,32 +465,72 @@ impl Canvas {
         }
     }
 
-    fn present(&self) {
+    /// Выводит прямоугольную область backbuffer в видеопамять.
+    fn present_rect(&self, rect: Rect) {
         let w = self.fb.width;
         let h = self.fb.height;
         let pitch = self.fb.pitch;
         let addr = self.fb.addr;
 
+        let x0 = rect.x.max(0).min(w as i32) as usize;
+        let x1 = (rect.x + rect.w).max(0).min(w as i32) as usize;
+        let y0 = rect.y.max(0).min(h as i32) as usize;
+        let y1 = (rect.y + rect.h).max(0).min(h as i32) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let len = x1 - x0;
+
         if self.fb.bpp == 32 {
-            for y in 0..h {
-                let src = &self.backbuffer[y * w..(y + 1) * w];
+            for y in y0..y1 {
+                let src = &self.backbuffer[y * w + x0..y * w + x1];
                 let dst = (addr + y * pitch) as *mut u32;
                 unsafe {
-                    core::ptr::copy_nonoverlapping(src.as_ptr(), dst, w);
+                    core::ptr::copy_nonoverlapping(src.as_ptr(), dst.add(x0), len);
                 }
             }
         } else if self.fb.bpp == 24 {
-            for y in 0..h {
-                let src = &self.backbuffer[y * w..(y + 1) * w];
+            for y in y0..y1 {
+                let src = &self.backbuffer[y * w + x0..y * w + x1];
                 let dst_row = (addr + y * pitch) as *mut u8;
-                for (x, &pixel) in src.iter().enumerate() {
+                for (i, &pixel) in src.iter().enumerate() {
                     let c = Color(pixel);
                     unsafe {
-                        let p = dst_row.add(x * 3);
+                        let p = dst_row.add((x0 + i) * 3);
                         core::ptr::write_volatile(p, c.b());
                         core::ptr::write_volatile(p.add(1), c.g());
                         core::ptr::write_volatile(p.add(2), c.r());
                     }
+                }
+            }
+        }
+    }
+
+    fn present(&self) {
+        self.present_rect(Rect::new(0, 0, self.fb.width as i32, self.fb.height as i32));
+    }
+
+    fn present_row(&self, y: usize) {
+        if y >= self.fb.height {
+            return;
+        }
+        let w = self.fb.width;
+        let src = &self.backbuffer[y * w..(y + 1) * w];
+        let dst_addr = self.fb.addr + y * self.fb.pitch;
+        if self.fb.bpp == 32 {
+            let dst = dst_addr as *mut u32;
+            unsafe {
+                core::ptr::copy_nonoverlapping(src.as_ptr(), dst, w);
+            }
+        } else if self.fb.bpp == 24 {
+            let dst_row = dst_addr as *mut u8;
+            for (x, &pixel) in src.iter().enumerate() {
+                let c = Color(pixel);
+                unsafe {
+                    let p = dst_row.add(x * 3);
+                    core::ptr::write_volatile(p, c.b());
+                    core::ptr::write_volatile(p.add(1), c.g());
+                    core::ptr::write_volatile(p.add(2), c.r());
                 }
             }
         }
@@ -523,15 +563,40 @@ fn rounded_row_inset(total_h: i32, r: i32, dy: i32) -> i32 {
 static CANVAS: IrqMutex<Option<Canvas>> = IrqMutex::new(None);
 static FRAME_CACHE: IrqMutex<Option<Vec<u32>>> = IrqMutex::new(None);
 
+/// Читает регистр DISPI (Bochs/QEMU/VirtualBox). Возвращает 0, если интерфейс недоступен.
+unsafe fn dispi_read(index: u16) -> u16 {
+    crate::io::outw(0x01CE, index);
+    crate::io::inw(0x01CF)
+}
+
 pub fn init() -> Option<(usize, usize)> {
     unsafe {
         let base = VBE_INFO_ADDR as *const u8;
-        // Разрешение задаётся через DISPI (1280x720x32); VBE ModeInfoBlock
-        // (0x0114) используется только как запасной источник LFB.
-        let width = 1920usize;
-        let height = 1080usize;
-        let bpp = 32u8;
-        let pitch = width * 4;
+        // Разрешение берём из DISPI; если он недоступен — из VBE ModeInfoBlock
+        // (0x0114), который заполнил загрузчик. Размеры не зашиты в код.
+        let (width, height, bpp) = {
+            let w = dispi_read(1) as usize;
+            let h = dispi_read(2) as usize;
+            let b = dispi_read(3) as u8;
+            if (320..=4096).contains(&w)
+                && (200..=2160).contains(&h)
+                && (b == 24 || b == 32)
+            {
+                (w, h, b)
+            } else {
+                let vb_w = core::ptr::read_unaligned(base.add(18) as *const u16) as usize;
+                let vb_h = core::ptr::read_unaligned(base.add(20) as *const u16) as usize;
+                let vb_b = core::ptr::read_volatile(base.add(25));
+                (vb_w, vb_h, vb_b)
+            }
+        };
+        if width == 0 || height == 0 || (bpp != 24 && bpp != 32) {
+            return None;
+        }
+        let mut pitch = core::ptr::read_unaligned(base.add(16) as *const u16) as usize;
+        if pitch < width * (bpp as usize / 8) {
+            pitch = width * (bpp as usize / 8);
+        }
         // LFB-адрес берём из PCI BAR видеокарты (QEMU 0xFD000000,
         // VirtualBox 0xE0000000); запасной вариант — VBE ModeInfoBlock.
         let mut addr = 0usize;
@@ -570,48 +635,72 @@ pub fn init() -> Option<(usize, usize)> {
     }
 }
 
-/// Выполняет пакетную отрисовку кадра в Canvas и сразу выводит его на экран
+/// Рисует курсор: восстанавливает старую и новую области из кэша кадра,
+/// вызывает draw_fn и выводит на экран только объединённый прямоугольник.
 pub fn update_cursor<F: FnOnce(&mut Canvas)>(old_rect: Rect, new_rect: Rect, draw_fn: F) {
     let mut guard = CANVAS.lock();
     if let Some(ref mut canvas) = *guard {
-        let cache = FRAME_CACHE.lock();
-        if let Some(ref cached) = *cache {
-            let w = canvas.fb.width;
-            let h = canvas.fb.height;
-            // Restore old and new rects from cache.
-            for r in [old_rect, new_rect] {
-                let x0 = r.x.max(0) as usize;
-                let y0 = r.y.max(0) as usize;
-                let x1 = (r.x + r.w).max(0).min(w as i32) as usize;
-                let y1 = (r.y + r.h).max(0).min(h as i32) as usize;
-                for py in y0..y1 {
-                    let src = py * w + x0;
-                    let dst = py * w + x0;
-                    let len = x1 - x0;
-                    if src + len <= cached.len() && dst + len <= canvas.backbuffer.len() {
-                        canvas.backbuffer[dst..dst + len].copy_from_slice(&cached[src..src + len]);
+        {
+            let cache = FRAME_CACHE.lock();
+            if let Some(ref cached) = *cache {
+                let w = canvas.fb.width;
+                let h = canvas.fb.height;
+                if cached.len() == canvas.backbuffer.len() {
+                    // Восстанавливаем из кэша области старого и нового курсора.
+                    for r in [old_rect, new_rect] {
+                        let x0 = r.x.max(0) as usize;
+                        let y0 = r.y.max(0) as usize;
+                        let x1 = (r.x + r.w).max(0).min(w as i32) as usize;
+                        let y1 = (r.y + r.h).max(0).min(h as i32) as usize;
+                        if x0 >= x1 || y0 >= y1 {
+                            continue;
+                        }
+                        let len = x1 - x0;
+                        for py in y0..y1 {
+                            let src = py * w + x0;
+                            let dst = py * w + x0;
+                            canvas.backbuffer[dst..dst + len]
+                                .copy_from_slice(&cached[src..src + len]);
+                        }
                     }
                 }
             }
         }
-        drop(cache);
         draw_fn(canvas);
-        canvas.present();
+        let x0 = old_rect.x.min(new_rect.x);
+        let y0 = old_rect.y.min(new_rect.y);
+        let x1 = (old_rect.x + old_rect.w).max(new_rect.x + new_rect.w);
+        let y1 = (old_rect.y + old_rect.h).max(new_rect.y + new_rect.h);
+        canvas.present_rect(Rect::new(x0, y0, x1 - x0, y1 - y0));
     }
 }
 
+/// Выполняет отрисовку кадра. В видеопамять и кэш кадра попадают только
+/// изменившиеся строки, а не весь буфер целиком.
 pub fn render_frame<F: FnOnce(&mut Canvas)>(draw_fn: F) {
     let mut guard = CANVAS.lock();
     if let Some(ref mut canvas) = *guard {
         draw_fn(canvas);
-        canvas.present();
-        let mut cache = FRAME_CACHE.lock();
-        match cache.as_mut() {
-            Some(v) if v.len() == canvas.backbuffer.len() => {
-                v.copy_from_slice(&canvas.backbuffer);
-            }
-            _ => {
-                *cache = Some(canvas.backbuffer.clone());
+        let w = canvas.fb.width;
+        let h = canvas.fb.height;
+        let mut cache_guard = FRAME_CACHE.lock();
+        let cache_ready = matches!(
+            cache_guard.as_ref(),
+            Some(v) if v.len() == canvas.backbuffer.len()
+        );
+        if !cache_ready {
+            *cache_guard = Some(canvas.backbuffer.clone());
+            drop(cache_guard);
+            canvas.present();
+            return;
+        }
+        let cache = cache_guard.as_mut().unwrap();
+        for y in 0..h {
+            let start = y * w;
+            let end = start + w;
+            if cache[start..end] != canvas.backbuffer[start..end] {
+                cache[start..end].copy_from_slice(&canvas.backbuffer[start..end]);
+                canvas.present_row(y);
             }
         }
     }
