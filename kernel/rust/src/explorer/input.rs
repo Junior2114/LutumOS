@@ -6,7 +6,7 @@ use crate::lutumfs::{self, EntryKind, ROOT_INODE};
 use crate::timer;
 use alloc::string::String;
 
-use super::render::{push_u64, rename_buttons, rename_dialog, toolbar_rects};
+use super::render::{push_u64, rename_buttons, rename_dialog, toolbar_layout};
 use super::state::*;
 
 pub fn handle_key_event(ev: KeyEvent) -> bool {
@@ -59,16 +59,18 @@ pub fn scroll_at(mx: i32, my: i32, wheel_delta: i32) {
     if !st.last_area.contains(mx, my) || wheel_delta == 0 {
         return;
     }
-    let total = st.entries.len();
-    if wheel_delta < 0 {
-        st.scroll_offset = st
-            .scroll_offset
+    let max_scroll = st.entries.len().saturating_sub(st.last_visible_rows.max(1));
+    let next = if wheel_delta < 0 {
+        st.scroll_offset
             .saturating_add((-wheel_delta) as usize)
-            .min(total.saturating_sub(1));
+            .min(max_scroll)
     } else {
-        st.scroll_offset = st.scroll_offset.saturating_sub(wheel_delta as usize);
+        st.scroll_offset.saturating_sub(wheel_delta as usize)
+    };
+    if next != st.scroll_offset {
+        st.scroll_offset = next;
+        st.dirty = true;
     }
-    st.dirty = true;
 }
 
 pub fn handle_click(mx: i32, my: i32) -> bool {
@@ -92,10 +94,19 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
         }
     }
 
-    let addr_bar = Rect::new(area.x + 1, area.y + 34, area.w - 2, 26);
+    let tb = toolbar_layout(area);
+    let toolbar_h = tb.rect.h;
+    let addr_bar = Rect::new(area.x + 1, area.y + toolbar_h, area.w - 2, 26);
 
-    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) =
-        toolbar_rects(area);
+    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) = (
+        tb.up,
+        tb.new_file,
+        tb.new_dir,
+        tb.del,
+        tb.refresh,
+        tb.rename,
+        tb.editor,
+    );
 
     if btn_up.contains(mx, my) {
         let mut st = EXPLORER.lock();
@@ -231,13 +242,13 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
 
     let status_h = 24;
     let body_y = addr_bar.y + addr_bar.h;
-    let body_h = (area.h - 34 - 26 - status_h).max(40);
+    let body_h = (area.h - toolbar_h - 26 - status_h).max(40);
     let left_w = ((area.w * 46) / 100).max(160);
     let left_panel = Rect::new(area.x + 8, body_y + 6, left_w - 12, body_h - 12);
 
     if left_panel.contains(mx, my) {
         let rel_y = my - (left_panel.y + 28);
-        if rel_y >= 0 {
+        if rel_y >= 0 && my <= left_panel.y + left_panel.h - 20 {
             let row = (rel_y / 22) as usize;
             let ticks = timer::get_ticks();
             let mut st = EXPLORER.lock();

@@ -100,6 +100,16 @@ fn push_u64(s: &mut String, mut n: u64) {
     }
 }
 
+fn push_size_kb(s: &mut String, kb: u64) {
+    if kb < 1024 {
+        push_u64(s, kb);
+        s.push_str(" KB");
+    } else {
+        push_u64(s, (kb + 512) / 1024);
+        s.push_str(" MB");
+    }
+}
+
 fn push_hex_u8(s: &mut String, val: u8) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     s.push(HEX[(val >> 4) as usize] as char);
@@ -157,6 +167,7 @@ fn draw_mem_card(
 ) {
     canvas.fill_rounded_rect(card, 5, COL_CARD_BG);
     canvas.draw_rect_outline(card, 1, COL_CARD_BORDER);
+    canvas.fill_rounded_rect(Rect::new(card.x + 12, card.y + 8, 3, 12), 1, accent);
 
     let mut pct_str = String::new();
     push_u64(&mut pct_str, pct);
@@ -165,15 +176,15 @@ fn draw_mem_card(
 
     draw_text_clipped(
         canvas,
-        card.x + 12,
-        card.y + 8,
-        card.w - 28 - pct_w,
+        card.x + 20,
+        card.y + 6,
+        card.w - 36 - pct_w,
         title,
         COL_CYAN,
     );
     canvas.draw_text(
         card.x + card.w - 12 - pct_w,
-        card.y + 8,
+        card.y + 6,
         &pct_str,
         accent,
         1,
@@ -199,17 +210,17 @@ fn draw_mem_card(
         draw_text_clipped(
             canvas,
             card.x + 12,
-            card.y + 62,
+            card.y + 61,
             text_w,
             row2,
             COL_TEXT_MUTED,
         );
     }
-    if card.h >= 100 {
+    if card.h >= 96 {
         draw_text_clipped(
             canvas,
             card.x + 12,
-            card.y + 80,
+            card.y + 78,
             text_w,
             row3,
             COL_TEXT_MUTED,
@@ -344,30 +355,35 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
     }
 
     // Карточка системы и процессора
-    let sys_h = 68;
+    let sys_h = 86;
     if cur_y + 36 <= inner.y + inner.h {
         let sys_card = Rect::new(inner.x, cur_y, inner.w, sys_h);
         canvas.fill_rounded_rect(sys_card, 5, COL_CARD_BG);
         canvas.draw_rect_outline(sys_card, 1, COL_CARD_BORDER);
+        canvas.fill_rounded_rect(
+            Rect::new(sys_card.x + 12, sys_card.y + 8, 3, 12),
+            1,
+            COL_CYAN,
+        );
 
         draw_text_clipped(
             canvas,
-            sys_card.x + 12,
-            sys_card.y + 7,
-            sys_card.w - 24,
+            sys_card.x + 20,
+            sys_card.y + 6,
+            sys_card.w - 32,
             "Система и процессор",
             COL_CYAN,
         );
 
         let cpu_line = if compact_width {
-            "x86-64 Long Mode | 4 KB | 100 Hz"
+            "x86-64 | 4 KB | PIT 100 Hz"
         } else {
             "Режим: x86-64 Long Mode | Страницы: 4 KB | PIT: 100 Hz"
         };
         draw_text_clipped(
             canvas,
             sys_card.x + 12,
-            sys_card.y + 25,
+            sys_card.y + 24,
             sys_card.w - 24,
             cpu_line,
             COL_TEXT_MAIN,
@@ -387,20 +403,29 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             Layout::En => "EN",
             Layout::Ru => "RU",
         });
-        up_str.push_str(" | Диски ATA:");
-        push_u64(&mut up_str, ata::list_drives().len() as u64);
-        up_str.push_str(" NVMe:");
-        push_u64(&mut up_str, nvme::list_drives().len() as u64);
-        up_str.push_str(" | Задач: ");
-        push_u64(&mut up_str, crate::sched::task_count() as u64);
-        up_str.push_str(" | Переключений: ");
-        push_u64(&mut up_str, crate::sched::switches());
         draw_text_clipped(
             canvas,
             sys_card.x + 12,
-            sys_card.y + 44,
+            sys_card.y + 42,
             sys_card.w - 24,
             &up_str,
+            COL_TEXT_MUTED,
+        );
+
+        let mut task_str = String::from("Диски ATA: ");
+        push_u64(&mut task_str, ata::list_drives().len() as u64);
+        task_str.push_str(" | NVMe: ");
+        push_u64(&mut task_str, nvme::list_drives().len() as u64);
+        task_str.push_str(" | Задач: ");
+        push_u64(&mut task_str, crate::sched::task_count() as u64);
+        task_str.push_str(" | Переключений: ");
+        push_u64(&mut task_str, crate::sched::switches());
+        draw_text_clipped(
+            canvas,
+            sys_card.x + 12,
+            sys_card.y + 60,
+            sys_card.w - 24,
+            &task_str,
             COL_TEXT_MUTED,
         );
         cur_y += sys_h + 8;
@@ -412,30 +437,47 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
         let fs_card = Rect::new(inner.x, cur_y, inner.w, fs_h);
         canvas.fill_rounded_rect(fs_card, 5, COL_CARD_BG);
         canvas.draw_rect_outline(fs_card, 1, COL_CARD_BORDER);
+        canvas.fill_rounded_rect(
+            Rect::new(fs_card.x + 12, fs_card.y + 8, 3, 12),
+            1,
+            COL_YELLOW,
+        );
 
+        let fs_pct = lutumfs::stats()
+            .map(|st| (st.used_kb * 1000) / st.total_kb.max(1))
+            .unwrap_or(0);
         draw_text_clipped(
             canvas,
-            fs_card.x + 12,
-            fs_card.y + 7,
-            fs_card.w - 24,
+            fs_card.x + 20,
+            fs_card.y + 6,
+            fs_card.w - 60,
             "Хранилище (LutumFS v3)",
             COL_CYAN,
         );
+        let mut fs_pct_str = String::new();
+        push_u64(&mut fs_pct_str, (fs_pct + 5) / 10);
+        fs_pct_str.push('%');
+        let fs_pct_w = (fs_pct_str.chars().count() as i32) * 8;
+        canvas.draw_text(
+            fs_card.x + fs_card.w - 12 - fs_pct_w,
+            fs_card.y + 6,
+            &fs_pct_str,
+            COL_YELLOW,
+            1,
+        );
 
         if let Ok(st) = lutumfs::stats() {
-            let total_mb = st.total_kb / 1024;
-            let used_mb = st.used_kb / 1024;
             let mut line1 = String::from("Диск #");
             push_u64(&mut line1, st.drive_idx as u64);
             line1.push_str(": ");
-            push_u64(&mut line1, used_mb);
+            push_size_kb(&mut line1, st.used_kb);
             line1.push_str(" / ");
-            push_u64(&mut line1, total_mb);
-            line1.push_str(" MB занято");
+            push_size_kb(&mut line1, st.total_kb);
+            line1.push_str(" занято");
             draw_text_clipped(
                 canvas,
                 fs_card.x + 12,
-                fs_card.y + 25,
+                fs_card.y + 24,
                 fs_card.w - 24,
                 &line1,
                 COL_TEXT_MAIN,
@@ -444,7 +486,7 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             draw_progress_bar_permille(
                 canvas,
                 Rect::new(fs_card.x + 12, fs_card.y + 42, fs_card.w - 24, 8),
-                (st.used_kb * 1000) / st.total_kb.max(1),
+                fs_pct,
                 COL_YELLOW,
             );
 
@@ -453,12 +495,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             line2.push_str(" | Папок: ");
             push_u64(&mut line2, st.dir_count as u64);
             line2.push_str(" | Свободно: ");
-            push_u64(&mut line2, st.free_kb / 1024);
-            line2.push_str(" MB");
+            push_size_kb(&mut line2, st.free_kb);
             draw_text_clipped(
                 canvas,
                 fs_card.x + 12,
-                fs_card.y + 56,
+                fs_card.y + 58,
                 fs_card.w - 24,
                 &line2,
                 COL_TEXT_MUTED,
@@ -467,7 +508,7 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             draw_text_clipped(
                 canvas,
                 fs_card.x + 12,
-                fs_card.y + 25,
+                fs_card.y + 24,
                 fs_card.w - 24,
                 "LutumFS не смонтирована",
                 COL_TEXT_MUTED,
@@ -482,6 +523,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
         let pci_card = Rect::new(inner.x, cur_y, inner.w, rem_h);
         canvas.fill_rounded_rect(pci_card, 5, COL_CARD_BG);
         canvas.draw_rect_outline(pci_card, 1, COL_CARD_BORDER);
+        canvas.fill_rounded_rect(
+            Rect::new(pci_card.x + 12, pci_card.y + 8, 3, 12),
+            1,
+            COL_CYAN,
+        );
 
         let guard = SYSMON.lock();
         if let Some(ref devices) = guard.devices {
@@ -491,24 +537,28 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
 
             draw_text_clipped(
                 canvas,
-                pci_card.x + 12,
-                pci_card.y + 7,
-                pci_card.w - 28 - cnt_w,
+                pci_card.x + 20,
+                pci_card.y + 6,
+                pci_card.w - 36 - cnt_w,
                 "Устройства шины PCI",
                 COL_CYAN,
             );
             canvas.draw_text(
                 pci_card.x + pci_card.w - 12 - cnt_w,
-                pci_card.y + 7,
+                pci_card.y + 6,
                 &count_str,
                 COL_YELLOW,
                 1,
             );
 
-            let mut row_y = pci_card.y + 27;
-            let bottom_limit = pci_card.y + pci_card.h - 16;
-            let start = scroll_off.min(devices.len().saturating_sub(1));
+            let row_start_y = pci_card.y + 28;
+            let bottom_limit = pci_card.y + pci_card.h - 12;
+            let visible_rows = (((bottom_limit - row_start_y) / 18) + 1).max(1) as usize;
+            let max_start = devices.len().saturating_sub(visible_rows);
+            let start = scroll_off.min(max_start);
+            let has_scroll = devices.len() > visible_rows;
 
+            let mut row_y = row_start_y;
             for dev in devices.iter().skip(start) {
                 if row_y > bottom_limit {
                     break;
@@ -536,7 +586,26 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
                     &row,
                     COL_TEXT_MAIN,
                 );
-                row_y += 17;
+                row_y += 18;
+            }
+
+            if has_scroll {
+                let track = Rect::new(
+                    pci_card.x + pci_card.w - 16,
+                    row_start_y,
+                    4,
+                    pci_card.h - 44,
+                );
+                canvas.fill_rounded_rect(track, 2, COL_BAR_TRACK);
+                let thumb_h =
+                    ((visible_rows * track.h as usize) / devices.len().max(1)).max(18) as i32;
+                let travel = (track.h - thumb_h).max(0);
+                let thumb_y = if max_start > 0 {
+                    track.y + ((start as i32 * travel) / max_start as i32)
+                } else {
+                    track.y
+                };
+                canvas.fill_rounded_rect(Rect::new(track.x, thumb_y, 4, thumb_h), 2, COL_CYAN);
             }
         }
     }

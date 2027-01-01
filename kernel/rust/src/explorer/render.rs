@@ -6,6 +6,10 @@ use alloc::string::String;
 
 use super::state::*;
 
+const COLOR_FOLDER_TAB: Color = Color::rgb(214, 168, 20);
+const COL_FILE_ICON: Color = Color::rgb(64, 104, 132);
+const COL_FILE_LINE: Color = Color::rgb(188, 220, 232);
+
 pub(super) fn push_u64(s: &mut String, mut n: u64) {
     if n == 0 {
         s.push('0');
@@ -46,17 +50,57 @@ pub(super) fn draw_text_clipped(
     }
 }
 
-pub(super) fn toolbar_rects(area: Rect) -> (Rect, Rect, Rect, Rect, Rect, Rect, Rect) {
-    let toolbar = Rect::new(area.x + 1, area.y, area.w - 2, 34);
-    (
-        Rect::new(toolbar.x + 8, toolbar.y + 5, 76, 24),
-        Rect::new(toolbar.x + 90, toolbar.y + 5, 82, 24),
-        Rect::new(toolbar.x + 178, toolbar.y + 5, 82, 24),
-        Rect::new(toolbar.x + 266, toolbar.y + 5, 78, 24),
-        Rect::new(toolbar.x + 350, toolbar.y + 5, 86, 24),
-        Rect::new(toolbar.x + 442, toolbar.y + 5, 122, 24),
-        Rect::new(toolbar.x + 570, toolbar.y + 5, 88, 24),
-    )
+pub(super) struct ToolbarLayout {
+    pub rect: Rect,
+    pub up: Rect,
+    pub new_file: Rect,
+    pub new_dir: Rect,
+    pub del: Rect,
+    pub refresh: Rect,
+    pub rename: Rect,
+    pub editor: Rect,
+}
+
+const TOOLBAR_LABELS: [&str; 7] = [
+    "^ Наверх",
+    "+ Файл",
+    "+ Папка",
+    "Удалить",
+    "Обновить",
+    "Переименовать",
+    "Редактор",
+];
+
+pub(super) fn toolbar_layout(area: Rect) -> ToolbarLayout {
+    let toolbar_w = area.w - 2;
+    let mut rects = [Rect::new(0, 0, 0, 0); 7];
+    let mut row = 0i32;
+    let mut x = 8i32;
+    for (i, label) in TOOLBAR_LABELS.iter().enumerate() {
+        let w = (label.chars().count() as i32) * 8 + 18;
+        if x + w > toolbar_w - 8 && x > 8 {
+            row += 1;
+            x = 8;
+        }
+        rects[i] = Rect::new(x, 5 + row * 30, w, 24);
+        x += w + 6;
+    }
+    let h = 5 + (row + 1) * 24 + row * 6 + 5;
+    let toolbar = Rect::new(area.x + 1, area.y, toolbar_w, h);
+    for r in rects.iter_mut() {
+        r.x += toolbar.x;
+        r.y += toolbar.y;
+    }
+    ToolbarLayout {
+        rect: toolbar,
+        up: rects[0],
+        new_file: rects[1],
+        new_dir: rects[2],
+        del: rects[3],
+        refresh: rects[4],
+        rename: rects[5],
+        editor: rects[6],
+    }
 }
 
 pub(super) fn rename_dialog(area: Rect) -> Rect {
@@ -77,15 +121,23 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
     let mut st = EXPLORER.lock();
     st.last_area = area;
 
-    let toolbar = Rect::new(area.x + 1, area.y, area.w - 2, 34);
+    let tb = toolbar_layout(area);
+    let toolbar = tb.rect;
     canvas.fill_rect(toolbar, COL_TOOLBAR_BG);
     canvas.fill_rect(
         Rect::new(toolbar.x, toolbar.y + toolbar.h - 1, toolbar.w, 1),
         COL_BORDER,
     );
 
-    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) =
-        toolbar_rects(area);
+    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) = (
+        tb.up,
+        tb.new_file,
+        tb.new_dir,
+        tb.del,
+        tb.refresh,
+        tb.rename,
+        tb.editor,
+    );
 
     let has_selection = st.selected_idx.is_some();
     let selection_is_file = st
@@ -110,8 +162,9 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
             base_col
         };
         c.fill_rounded_rect(r, 4, bg);
+        let text_w = (label.chars().count() as i32) * 8;
         c.draw_text(
-            r.x + 8,
+            r.x + ((r.w - text_w) / 2).max(4),
             r.y + 4,
             label,
             if enabled {
@@ -143,7 +196,7 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         selection_is_file,
     );
 
-    let addr_bar = Rect::new(area.x + 1, area.y + 34, area.w - 2, 26);
+    let addr_bar = Rect::new(area.x + 1, toolbar.y + toolbar.h, area.w - 2, 26);
     canvas.fill_rect(addr_bar, Color::rgb(15, 20, 27));
     canvas.fill_rect(
         Rect::new(addr_bar.x, addr_bar.y + addr_bar.h - 1, addr_bar.w, 1),
@@ -169,7 +222,7 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
 
     let status_h = 24;
     let body_y = addr_bar.y + addr_bar.h;
-    let body_h = (area.h - 34 - 26 - status_h).max(40);
+    let body_h = (area.h - toolbar.h - 26 - status_h).max(40);
     let left_w = ((area.w * 46) / 100).max(160);
 
     let left_panel = Rect::new(area.x + 8, body_y + 6, left_w - 12, body_h - 12);
@@ -197,12 +250,19 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
 
     let mut row_y = left_panel.y + 28;
     let max_row_y = left_panel.y + left_panel.h - 20;
+    let visible_rows = (((max_row_y - row_y) / 22) + 1).max(1) as usize;
+    st.last_visible_rows = visible_rows;
+    let max_scroll = st.entries.len().saturating_sub(visible_rows);
+    if st.scroll_offset > max_scroll {
+        st.scroll_offset = max_scroll;
+    }
+    let scroll_offset = st.scroll_offset;
 
-    for (idx, entry) in st.entries.iter().enumerate().skip(st.scroll_offset) {
+    for (idx, entry) in st.entries.iter().enumerate().skip(scroll_offset) {
         if row_y > max_row_y {
             break;
         }
-        let row_rect = Rect::new(left_panel.x + 4, row_y, left_panel.w - 8, 20);
+        let row_rect = Rect::new(left_panel.x + 4, row_y, left_panel.w - 16, 20);
         let is_selected = st.selected_idx == Some(idx);
         let is_hovered = row_rect.contains(mx, my);
 
@@ -214,42 +274,65 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
 
         if entry.kind == EntryKind::Dir {
             canvas.fill_rounded_rect(
-                Rect::new(row_rect.x + 6, row_rect.y + 4, 14, 11),
+                Rect::new(row_rect.x + 6, row_rect.y + 3, 14, 11),
                 2,
                 COL_YELLOW,
+            );
+            canvas.fill_rect(
+                Rect::new(row_rect.x + 6, row_rect.y + 6, 14, 5),
+                COLOR_FOLDER_TAB,
             );
             draw_text_clipped(
                 canvas,
                 row_rect.x + 26,
                 row_rect.y + 2,
-                row_rect.w - 76,
+                row_rect.w - 74,
                 &entry.name,
                 COL_TEXT_MAIN,
             );
             canvas.draw_text(
-                row_rect.x + row_rect.w - 46,
+                row_rect.x + row_rect.w - 44,
                 row_rect.y + 2,
                 "<DIR>",
                 COL_YELLOW,
                 1,
             );
         } else {
+            canvas.fill_rounded_rect(
+                Rect::new(row_rect.x + 7, row_rect.y + 3, 12, 14),
+                2,
+                COL_FILE_ICON,
+            );
+            canvas.fill_rect(
+                Rect::new(row_rect.x + 9, row_rect.y + 6, 8, 1),
+                COL_FILE_LINE,
+            );
+            canvas.fill_rect(
+                Rect::new(row_rect.x + 9, row_rect.y + 9, 8, 1),
+                COL_FILE_LINE,
+            );
+            canvas.fill_rect(
+                Rect::new(row_rect.x + 9, row_rect.y + 12, 6, 1),
+                COL_FILE_LINE,
+            );
+
             let mut size_str = String::new();
-            push_u64(&mut size_str, entry.size as u64);
-            size_str.push_str(" B");
+            if entry.size >= 1024 {
+                push_u64(&mut size_str, (entry.size as u64 + 512) / 1024);
+                size_str.push_str(" KB");
+            } else {
+                push_u64(&mut size_str, entry.size as u64);
+                size_str.push_str(" B");
+            }
             let size_w = (size_str.chars().count() as i32) * 8;
 
             draw_text_clipped(
                 canvas,
-                row_rect.x + 8,
+                row_rect.x + 26,
                 row_rect.y + 2,
-                row_rect.w - size_w - 20,
+                row_rect.w - size_w - 40,
                 &entry.name,
-                if is_selected {
-                    COL_TEXT_MAIN
-                } else {
-                    COL_GREEN
-                },
+                COL_TEXT_MAIN,
             );
             canvas.draw_text(
                 row_rect.x + row_rect.w - size_w - 6,
@@ -261,6 +344,25 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         }
 
         row_y += 22;
+    }
+
+    let total = st.entries.len();
+    if total > visible_rows {
+        let track = Rect::new(
+            left_panel.x + left_panel.w - 10,
+            left_panel.y + 28,
+            4,
+            (visible_rows as i32 * 22 - 2).max(18),
+        );
+        canvas.fill_rounded_rect(track, 2, Color::rgb(24, 32, 42));
+        let thumb_h = ((visible_rows * track.h as usize) / total).max(18) as i32;
+        let travel = (track.h - thumb_h).max(0);
+        let thumb_y = if max_scroll > 0 {
+            track.y + ((scroll_offset as i32 * travel) / max_scroll as i32)
+        } else {
+            track.y
+        };
+        canvas.fill_rounded_rect(Rect::new(track.x, thumb_y, 4, thumb_h), 2, COL_CYAN);
     }
 
     canvas.fill_rounded_rect(right_panel, 5, COL_PANEL_BG);
@@ -421,7 +523,14 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
                 base
             };
             c.fill_rounded_rect(r, 4, bg);
-            c.draw_text(r.x + 8, r.y + 4, label, COL_TEXT_MAIN, 1);
+            let text_w = (label.chars().count() as i32) * 8;
+            c.draw_text(
+                r.x + ((r.w - text_w) / 2).max(4),
+                r.y + 4,
+                label,
+                COL_TEXT_MAIN,
+                1,
+            );
         };
         draw_btn(canvas, ok, "ОК", COL_BTN_GREEN);
         draw_btn(canvas, cancel, "Отмена", COL_BTN_BG);

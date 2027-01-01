@@ -20,7 +20,6 @@ pub(super) const COL_TEXT_MAIN: Color = Color::rgb(236, 240, 241);
 pub(super) const COL_TEXT_MUTED: Color = Color::rgb(149, 165, 166);
 pub(super) const COL_CYAN: Color = Color::rgb(26, 188, 156);
 pub(super) const COL_YELLOW: Color = Color::rgb(241, 196, 15);
-pub(super) const COL_GREEN: Color = Color::rgb(46, 213, 115);
 
 pub(super) struct ExplorerState {
     pub(super) cwd_inode: u16,
@@ -33,6 +32,7 @@ pub(super) struct ExplorerState {
     pub(super) new_counter: u32,
     pub(super) folder_counter: u32,
     pub(super) scroll_offset: usize,
+    pub(super) last_visible_rows: usize,
     pub(super) last_click_idx: Option<usize>,
     pub(super) last_click_tick: u64,
     pub(super) last_area: Rect,
@@ -55,6 +55,7 @@ pub(super) static EXPLORER: IrqMutex<ExplorerState> = IrqMutex::new(ExplorerStat
     new_counter: 1,
     folder_counter: 1,
     scroll_offset: 0,
+    last_visible_rows: 10,
     last_click_idx: None,
     last_click_tick: 0,
     last_area: Rect::new(0, 0, 620, 440),
