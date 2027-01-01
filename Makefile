@@ -70,7 +70,7 @@ $(NVME_DISK):
 	truncate -s 512G $(NVME_DISK)
 
 run: $(IMAGE) $(DATA_DISK) $(NVME_DISK)
-	$(QEMU) -drive format=raw,file=$(IMAGE),index=0,media=disk -drive format=raw,file=$(DATA_DISK),index=1,media=disk -drive format=raw,file=$(NVME_DISK),if=none,id=nvme0 -device nvme,serial=LUTUMNVME512,drive=nvme0
+	$(QEMU) -display gtk,zoom-to-fit=on -drive format=raw,file=$(IMAGE),index=0,media=disk -drive format=raw,file=$(DATA_DISK),index=1,media=disk -drive format=raw,file=$(NVME_DISK),if=none,id=nvme0 -device nvme,serial=LUTUMNVME512,drive=nvme0
 
 debug: $(IMAGE)
 	rm -f $(LOG)
@@ -118,3 +118,33 @@ run-real-disk: $(IMAGE) $(DATA_DISK)
 		-drive format=raw,file=$(DATA_DISK),index=1,media=disk \
 		-drive format=raw,file=$(DEV),if=none,id=realssd,readonly=on \
 		-device nvme,serial=REALSSD512,drive=realssd
+
+
+VBOX_VM = LutumOS
+VBOX_VDI = $(BUILD_DIR)/lutumos.vdi
+VBOX_DATA_VDI = $(BUILD_DIR)/lutumos-data.vdi
+
+all-vbox: $(IMAGE) $(DATA_DISK)
+	@echo "Удаление старой виртуальной машины $(VBOX_VM) (если есть)..."
+	-@VBoxManage controlvm "$(VBOX_VM)" poweroff >/dev/null 2>&1 || true
+	@for i in 1 2 3 4 5; do VBoxManage unregistervm "$(VBOX_VM)" --delete >/dev/null 2>&1 && break; sleep 1; done
+	@rm -rf "$(HOME)/VirtualBox VMs/$(VBOX_VM)"
+	@echo "Создание виртуальной машины $(VBOX_VM)..."
+	VBoxManage createvm --name "$(VBOX_VM)" --ostype "Other_64" --register
+	VBoxManage modifyvm "$(VBOX_VM)" --memory 256 --vram 16 --acpi on --ioapic on --boot1 disk --nic1 nat
+	VBoxManage setextradata "$(VBOX_VM)" "GUI/LastGuestSizeHint" "1920,1080"
+	VBoxManage setextradata "$(VBOX_VM)" "CustomVideoMode1" "1920x1080x32"
+	VBoxManage setextradata "$(VBOX_VM)" "GUI/Fullscreen" "true"
+	VBoxManage setextradata "$(VBOX_VM)" "GUI/AutoresizeGuest" "false"
+	VBoxManage setextradata "$(VBOX_VM)" "GUI/Scale" "false"
+	VBoxManage setextradata "$(VBOX_VM)" "GUI/Fullscreen/LegacyMode" "true"
+	rm -f "$(VBOX_VDI)" "$(VBOX_DATA_VDI)" build/lutumos-hdd.img
+	cp "$(IMAGE)" build/lutumos-hdd.img
+	truncate -s 4M build/lutumos-hdd.img
+	VBoxManage convertfromraw build/lutumos-hdd.img "$(VBOX_VDI)" --format VDI
+	VBoxManage convertfromraw "$(DATA_DISK)" "$(VBOX_DATA_VDI)" --format VDI
+	VBoxManage storagectl "$(VBOX_VM)" --name "SATA Controller" --add sata --controller IntelAhci
+	VBoxManage storageattach "$(VBOX_VM)" --storagectl "SATA Controller" --port 0 --device 0 --type hdd --medium "$(VBOX_VDI)"
+	VBoxManage storageattach "$(VBOX_VM)" --storagectl "SATA Controller" --port 1 --device 0 --type hdd --medium "$(VBOX_DATA_VDI)"
+	@echo "Запуск $(VBOX_VM)..."
+	VBoxManage startvm "$(VBOX_VM)"
