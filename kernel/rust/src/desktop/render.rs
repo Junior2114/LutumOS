@@ -566,6 +566,11 @@ pub fn render(
         return;
     }
 
+    // Запоминаем старую позицию курсора: после полной отрисовки сцены
+    // её нужно стереть из видеопамяти, даже если сцена изменилась.
+    let old_cursor_x = state.cursor_prev_x;
+    let old_cursor_y = state.cursor_prev_y;
+    let old_cursor_valid = state.cursor_valid;
     state.last_rendered_sec = now_sec;
     state.last_blink_phase = blink_on;
     state.last_layout = actual_layout;
@@ -894,9 +899,15 @@ pub fn render(
     });
 
     // Курсор рисуется после кэширования сцены: кэш остаётся без курсора,
-    // поэтому его можно быстро перерисовать на новом месте.
+    // поэтому его можно быстро перерисовать на новом месте. Старую область
+    // тоже восстанавливаем из кэша, чтобы не оставлять след в видеопамяти.
     let cursor_rect = Rect::new(mx - 8, my - 8, 24, 32);
-    graphics::update_cursor(cursor_rect, cursor_rect, |canvas| {
+    let old_cursor_rect = if old_cursor_valid {
+        Rect::new(old_cursor_x - 8, old_cursor_y - 8, 24, 32)
+    } else {
+        cursor_rect
+    };
+    graphics::update_cursor(old_cursor_rect, cursor_rect, |canvas| {
         draw_cursor_canvas(canvas, mx, my, cursor_shape);
     });
 }

@@ -20,8 +20,33 @@
 
 use crate::sync::IrqMutex;
 use alloc::vec::Vec;
-use core::arch::asm;
+use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+global_asm!(
+    r#"
+    .global sched_task_trampoline
+sched_task_trampoline:
+    sti
+    call r12
+    call sched_task_finished
+"#
+);
+
+unsafe extern "C" {
+    fn sched_task_trampoline();
+}
+
+/// Вызывается, если функция задачи вернулась без явного завершения.
+#[no_mangle]
+extern "C" fn sched_task_finished() -> ! {
+    exit_current();
+    loop {
+        unsafe {
+            asm!("cli; hlt", options(nomem, nostack));
+        }
+    }
+}
 
 const STACK_SIZE: usize = 16 * 1024;
 const MAX_TASKS: usize = 16;
@@ -172,7 +197,12 @@ fn build_task(
         for k in 0..6 {
             slots.add(k).write(0);
         }
-        slots.add(6).write(entry as usize as u64);
+        // r12 передаёт точку входа в трамплин: трамплин включает прерывания
+        // и вызывает задачу с правильно выровненным стеком.
+        slots.add(3).write(entry as usize as u64);
+        slots
+            .add(6)
+            .write(sched_task_trampoline as *const () as usize as u64);
     }
     Task {
         id,
