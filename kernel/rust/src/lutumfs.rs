@@ -291,7 +291,7 @@ fn populate_system_tree() {
         let _ = write_file_in(
             sys_id,
             "drivers.inf",
-            b"[Loaded Drivers]\n1. ps2_kbd (EN/RU)\n2. ps2_mouse\n3. ata_pio (LBA28/48)\n4. pcie_nvme (DMA)\n5. vesa_fb (1024x768)\n",
+            b"[Loaded Drivers]\n1. ps2_kbd (EN/RU)\n2. ps2_mouse\n3. ata_pio (LBA28/48)\n4. pcie_nvme (DMA)\n5. vesa_fb (1280x720)\n",
         );
     }
 
@@ -497,6 +497,19 @@ pub fn resolve_dir_path(cwd_inode: u16, path: &str) -> Result<u16, &'static str>
     resolve_dir_path_locked(&st, cwd_inode, path)
 }
 
+/// Проверяет имя файла или папки: не пустое, не "."/"..", без '/' и управляющих символов.
+fn is_valid_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.len() > MAX_NAME_LEN {
+        return false;
+    }
+    for ch in name.chars() {
+        if ch == '/' || ch == '\\' || ch.is_control() {
+            return false;
+        }
+    }
+    true
+}
+
 /// Разбирает путь `/a/b/file.txt` на `(parent_dir_inode, "file.txt")`
 fn resolve_parent_and_name_locked(
     st: &LutumFsState,
@@ -511,13 +524,13 @@ fn resolve_parent_and_name_locked(
     if let Some(slash_pos) = trimmed.rfind('/') {
         let dir_part = if slash_pos == 0 { "/" } else { &trimmed[..slash_pos] };
         let name_part = &trimmed[slash_pos + 1..];
-        if name_part.is_empty() || name_part == "." || name_part == ".." {
+        if !is_valid_name(name_part) {
             return Err("Некорректное имя");
         }
         let parent_id = resolve_dir_path_locked(st, cwd_inode, dir_part)?;
         Ok((parent_id, String::from(name_part)))
     } else {
-        if trimmed == "." || trimmed == ".." {
+        if !is_valid_name(trimmed) {
             return Err("Некорректное имя");
         }
         Ok((cwd_inode, String::from(trimmed)))
@@ -558,7 +571,9 @@ pub fn list_dir(dir_inode: u16) -> Result<Vec<FileEntry>, &'static str> {
         }
     }
 
-    // Как в Windows: сначала папки, затем файлы
+    // Как в Windows: сначала папки, затем файлы; внутри каждой группы — по имени.
+    dirs.sort_by(|a, b| a.name.cmp(&b.name));
+    files.sort_by(|a, b| a.name.cmp(&b.name));
     dirs.extend(files);
     Ok(dirs)
 }
@@ -600,26 +615,29 @@ fn free_inode_blocks_locked(st: &mut LutumFsState, inode: &DiskInode) -> Result<
     let indirect = inode.indirect;
 
     for &b in blocks.iter() {
-        if b >= DATA_START_BLOCK {
+        if b >= DATA_START_BLOCK && b < st.total_blocks {
             to_free.push(b);
         }
     }
 
-    if indirect >= DATA_START_BLOCK {
+    if indirect >= DATA_START_BLOCK && indirect < st.total_blocks {
         let mut iblk = [0u8; BLOCK_SIZE];
-        read_block(drive_idx, indirect, &mut iblk)?;
-        for i in 0..POINTERS_PER_BLOCK {
-            let off = i * 4;
-            let b = u32::from_le_bytes([iblk[off], iblk[off + 1], iblk[off + 2], iblk[off + 3]]);
-            if b >= DATA_START_BLOCK {
-                to_free.push(b);
+        if read_block(drive_idx, indirect, &mut iblk).is_ok() {
+            for i in 0..POINTERS_PER_BLOCK {
+                let off = i * 4;
+                let b = u32::from_le_bytes([iblk[off], iblk[off + 1], iblk[off + 2], iblk[off + 3]]);
+                if b >= DATA_START_BLOCK && b < st.total_blocks {
+                    to_free.push(b);
+                }
             }
         }
+        // Косвенный блок освобождаем в любом случае, даже если его данные
+        // не удалось прочитать: номер блока известен.
         to_free.push(indirect);
     }
 
     for b in to_free {
-        if (b as u32) < st.total_blocks {
+        if b < st.total_blocks {
             bitmap_set(&mut st.bitmap, b, false);
         }
     }
@@ -662,7 +680,7 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
     let needed_blocks = if data.is_empty() {
         0
     } else {
-        (data.len() + BLOCK_SIZE - 1) / BLOCK_SIZE
+        data.len().div_ceil(BLOCK_SIZE)
     };
 
     // Сначала выделяем новые блоки. Старые блоки файла ещё заняты, поэтому
@@ -673,6 +691,18 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
             .ok_or("Недостаточно места на диске")?;
         block_numbers.push(blk_num);
     }
+
+    // Косвенный блок выделяем сразу, чтобы битовая карта сохранялась согласованно.
+    let indirect_num = if needed_blocks > DIRECT_BLOCKS {
+        let n = alloc_data_block(&mut st.bitmap, total_blocks)
+            .ok_or("Недостаточно места на диске")?;
+        Some(n)
+    } else {
+        None
+    };
+    // Сохраняем распределение до записи данных: при сбое диска файловая
+    // система останется согласованной (блоки просто останутся занятыми).
+    save_bitmap_locked(&mut st)?;
 
     let mut new_inode = DiskInode::empty();
     new_inode.kind = EntryKind::File as u8;
@@ -698,11 +728,14 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
         write_block(drive_idx, blk_num, &blk_buf)?;
     }
 
+    if let Some(n) = indirect_num {
+        new_inode.indirect = n;
+    }
+
     if needed_blocks > DIRECT_BLOCKS {
-        let indirect_num = alloc_data_block(&mut st.bitmap, total_blocks)
-            .ok_or("Недостаточно места на диске")?;
-        new_inode.indirect = indirect_num;
-        write_block(drive_idx, indirect_num, &indirect_buf)?;
+        if let Some(n) = indirect_num {
+            write_block(drive_idx, n, &indirect_buf)?;
+        }
     }
 
     // Записываем новый inode, затем освобождаем блоки старой версии файла.
@@ -717,13 +750,14 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
 fn read_one_block(
     drive_idx: usize,
     blk_num: u32,
+    total_blocks: u32,
     out: &mut Vec<u8>,
     remaining: &mut usize,
 ) -> Result<(), &'static str> {
     if *remaining == 0 {
         return Ok(());
     }
-    if blk_num < DATA_START_BLOCK {
+    if blk_num < DATA_START_BLOCK || blk_num >= total_blocks {
         return Err("Повреждён указатель блока в LutumFS");
     }
     let mut blk_buf = [0u8; BLOCK_SIZE];
@@ -741,6 +775,7 @@ pub fn read_file_in(cwd_inode: u16, path: &str) -> Result<Vec<u8>, &'static str>
     }
     let (parent_id, file_name) = resolve_parent_and_name_locked(&st, cwd_inode, path)?;
     let drive_idx = st.drive_idx;
+    let total_blocks = st.total_blocks;
 
     let mut found: Option<DiskInode> = None;
     for inode in st.inodes.iter() {
@@ -765,11 +800,11 @@ pub fn read_file_in(cwd_inode: u16, path: &str) -> Result<Vec<u8>, &'static str>
         if remaining == 0 {
             break;
         }
-        read_one_block(drive_idx, blk_num, &mut out, &mut remaining)?;
+        read_one_block(drive_idx, blk_num, total_blocks, &mut out, &mut remaining)?;
     }
 
     if remaining > 0 {
-        if indirect < DATA_START_BLOCK {
+        if indirect < DATA_START_BLOCK || indirect >= total_blocks {
             return Err("Повреждён указатель косвенного блока в LutumFS");
         }
         let mut iblk = [0u8; BLOCK_SIZE];
@@ -778,7 +813,7 @@ pub fn read_file_in(cwd_inode: u16, path: &str) -> Result<Vec<u8>, &'static str>
         while remaining > 0 && pos < POINTERS_PER_BLOCK {
             let off = pos * 4;
             let b = u32::from_le_bytes([iblk[off], iblk[off + 1], iblk[off + 2], iblk[off + 3]]);
-            read_one_block(drive_idx, b, &mut out, &mut remaining)?;
+            read_one_block(drive_idx, b, total_blocks, &mut out, &mut remaining)?;
             pos += 1;
         }
         if remaining > 0 {
@@ -820,6 +855,102 @@ pub fn remove_entry_in(cwd_inode: u16, path: &str) -> Result<(), &'static str> {
     }
 
     save_inode_locked(&mut st, idx, &DiskInode::empty())?;
+    Ok(())
+}
+
+/// Переименовывает файл или папку в пределах одной директории.
+pub fn rename_entry_in(cwd_inode: u16, old_path: &str, new_name: &str) -> Result<(), &'static str> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err("Пустое имя");
+    }
+    if new_name == "." || new_name == ".." || new_name.contains('/') {
+        return Err("Некорректное имя");
+    }
+    if new_name.len() > MAX_NAME_LEN {
+        return Err("Имя слишком длинное");
+    }
+
+    let mut st = FS.lock();
+    if !st.mounted {
+        return Err("LutumFS не смонтирована");
+    }
+    let (parent_id, old_name) = resolve_parent_and_name_locked(&st, cwd_inode, old_path)?;
+
+    let mut target_idx: Option<usize> = None;
+    for (idx, inode) in st.inodes.iter().enumerate() {
+        if inode.kind != 0 && inode.parent_inode == parent_id && inode.get_name() == old_name {
+            target_idx = Some(idx);
+            break;
+        }
+    }
+    let idx = target_idx.ok_or("Файл или папка не найдены")?;
+    if old_name == new_name {
+        return Ok(());
+    }
+    for inode in st.inodes.iter() {
+        if inode.kind != 0 && inode.parent_inode == parent_id && inode.get_name() == new_name {
+            return Err("Имя уже занято");
+        }
+    }
+
+    let mut inode = st.inodes[idx];
+    inode.set_name(new_name);
+    save_inode_locked(&mut st, idx, &inode)?;
+    Ok(())
+}
+
+/// Проверяет и восстанавливает битовую карту блоков по данным inode.
+pub fn fsck() -> Result<(), &'static str> {
+    let mut st = FS.lock();
+    if !st.mounted {
+        return Err("LutumFS не смонтирована");
+    }
+    let drive_idx = st.drive_idx;
+    let total_blocks = st.total_blocks;
+
+    // Сбрасываем карту и заново помечаем занятые блоки.
+    for byte in st.bitmap.iter_mut() {
+        *byte = 0;
+    }
+    for b in 0..DATA_START_BLOCK {
+        bitmap_set(&mut st.bitmap, b, true);
+    }
+
+    let inode_count = st.inodes.len();
+    for idx in 0..inode_count {
+        let inode = st.inodes[idx];
+        if inode.kind != EntryKind::File as u8 {
+            continue;
+        }
+        let blocks = inode.blocks;
+        let indirect = inode.indirect;
+        for &b in blocks.iter() {
+            if b >= DATA_START_BLOCK && b < total_blocks {
+                bitmap_set(&mut st.bitmap, b, true);
+            }
+        }
+        if indirect >= DATA_START_BLOCK && indirect < total_blocks {
+            bitmap_set(&mut st.bitmap, indirect, true);
+            let mut iblk = [0u8; BLOCK_SIZE];
+            if read_block(drive_idx, indirect, &mut iblk).is_ok() {
+                for i in 0..POINTERS_PER_BLOCK {
+                    let off = i * 4;
+                    let b = u32::from_le_bytes([
+                        iblk[off],
+                        iblk[off + 1],
+                        iblk[off + 2],
+                        iblk[off + 3],
+                    ]);
+                    if b >= DATA_START_BLOCK && b < total_blocks {
+                        bitmap_set(&mut st.bitmap, b, true);
+                    }
+                }
+            }
+        }
+    }
+
+    save_bitmap_locked(&mut st)?;
     Ok(())
 }
 
