@@ -123,6 +123,9 @@ impl NvmeController {
         self.ring_sq_doorbell(0, self.admin_sq_tail);
 
         for _ in 0..2_000_000 {
+            if (self.read32(NVME_REG_CSTS) & 0x02) != 0 {
+                return Err("NVMe Controller Fatal Status");
+            }
             let cqe = read_volatile(self.admin_cq.add(self.admin_cq_head));
             let phase = cqe.status & 1;
             if phase == self.admin_phase {
@@ -155,6 +158,9 @@ impl NvmeController {
         self.ring_sq_doorbell(1, self.io_sq_tail);
 
         for _ in 0..2_000_000 {
+            if (self.read32(NVME_REG_CSTS) & 0x02) != 0 {
+                return Err("NVMe Controller Fatal Status");
+            }
             let cqe = read_volatile(self.io_cq.add(self.io_cq_head));
             let phase = cqe.status & 1;
             if phase == self.io_phase {
@@ -259,10 +265,20 @@ pub fn init() {
         let mut cc = ctrl.read32(NVME_REG_CC);
         if (cc & 1) != 0 {
             ctrl.write32(NVME_REG_CC, cc & !1);
+            let mut disabled = false;
             for _ in 0..1_000_000 {
                 if (ctrl.read32(NVME_REG_CSTS) & 1) == 0 {
+                    disabled = true;
                     break;
                 }
+            }
+            if !disabled {
+                pmm::free_frame(admin_sq_phys);
+                pmm::free_frame(admin_cq_phys);
+                pmm::free_frame(io_sq_phys);
+                pmm::free_frame(io_cq_phys);
+                pmm::free_frame(identify_buf_phys);
+                return;
             }
         }
 
@@ -341,7 +357,10 @@ pub fn init() {
             cdw11: 1, // Physically Contiguous (PC = 1)
             ..NvmeSubmissionEntry::default()
         };
-        let _ = ctrl.submit_admin(create_cq);
+        if ctrl.submit_admin(create_cq).is_err() {
+            pmm::free_frame(identify_buf_phys);
+            return;
+        }
 
         // 7. Создаём I/O Submission Queue #1 (Opcode 0x01)
         let create_sq = NvmeSubmissionEntry {
@@ -351,7 +370,10 @@ pub fn init() {
             cdw11: (1 << 16) | 1, // CQID=1 | Physically Contiguous (PC = 1)
             ..NvmeSubmissionEntry::default()
         };
-        let _ = ctrl.submit_admin(create_sq);
+        if ctrl.submit_admin(create_sq).is_err() {
+            pmm::free_frame(identify_buf_phys);
+            return;
+        }
 
         pmm::free_frame(identify_buf_phys);
         *NVME_CTRL.lock() = Some(ctrl);
@@ -368,11 +390,19 @@ pub fn list_drives() -> Vec<NvmeDrive> {
 
 /// Читает 1 сектор (512 Б) по 64-битному LBA через DMA с NVMe SSD
 pub fn read_sector(lba: u64, out_buf: &mut [u8]) -> Result<(), &'static str> {
-    if out_buf.len() < 512 {
-        return Err("Buffer too small");
-    }
     let mut guard = NVME_CTRL.lock();
     let ctrl = guard.as_mut().ok_or("No NVMe controller found")?;
+
+    let block_size = (ctrl.drive.block_size as usize).max(512);
+    if block_size > 4096 {
+        return Err("Unsupported NVMe block size");
+    }
+    if out_buf.len() < block_size {
+        return Err("Buffer too small");
+    }
+    if ctrl.drive.sectors != 0 && lba >= ctrl.drive.sectors {
+        return Err("LBA out of range");
+    }
 
     let dma_page = pmm::alloc_frame().ok_or("Out of DMA memory")?;
 
@@ -389,7 +419,7 @@ pub fn read_sector(lba: u64, out_buf: &mut [u8]) -> Result<(), &'static str> {
     let res = unsafe { ctrl.submit_io(read_cmd) };
     if res.is_ok() {
         unsafe {
-            core::ptr::copy_nonoverlapping(dma_page as *const u8, out_buf.as_mut_ptr(), 512);
+            core::ptr::copy_nonoverlapping(dma_page as *const u8, out_buf.as_mut_ptr(), block_size);
         }
     }
     pmm::free_frame(dma_page);

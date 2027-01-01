@@ -61,16 +61,35 @@ impl PciDevice {
     }
 }
 
-pub fn config_read_u32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
-    let address: u32 = (1 << 31)
+fn config_address(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
+    (1 << 31)
         | ((bus as u32) << 16)
         | (((slot & 0x1F) as u32) << 11)
         | (((func & 0x07) as u32) << 8)
-        | ((offset & 0xFC) as u32);
+        | ((offset & 0xFC) as u32)
+}
 
+pub fn config_read_u32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
     unsafe {
-        outl(PCI_CONFIG_ADDR, address);
+        outl(PCI_CONFIG_ADDR, config_address(bus, slot, func, offset));
         inl(PCI_CONFIG_DATA)
+    }
+}
+
+pub fn config_read_u16(bus: u8, slot: u8, func: u8, offset: u8) -> u16 {
+    let raw = config_read_u32(bus, slot, func, offset & !0x03);
+    ((raw >> (((offset & 0x02) * 8) as u32)) & 0xFFFF) as u16
+}
+
+pub fn config_read_u8(bus: u8, slot: u8, func: u8, offset: u8) -> u8 {
+    let raw = config_read_u32(bus, slot, func, offset & !0x03);
+    ((raw >> (((offset & 0x03) * 8) as u32)) & 0xFF) as u8
+}
+
+pub fn config_write_u32(bus: u8, slot: u8, func: u8, offset: u8, val: u32) {
+    unsafe {
+        outl(PCI_CONFIG_ADDR, config_address(bus, slot, func, offset));
+        outl(PCI_CONFIG_DATA, val);
     }
 }
 
@@ -128,27 +147,11 @@ pub fn scan_bus() -> Vec<PciDevice> {
 }
 
 pub fn read_u32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
-    let address: u32 = (1 << 31)
-        | ((bus as u32) << 16)
-        | ((slot as u32) << 11)
-        | ((func as u32) << 8)
-        | ((offset as u32) & 0xFC);
-    unsafe {
-        crate::io::outl(0xCF8, address);
-        crate::io::inl(0xCFC)
-    }
+    config_read_u32(bus, slot, func, offset)
 }
 
 pub fn write_u32(bus: u8, slot: u8, func: u8, offset: u8, val: u32) {
-    let address: u32 = (1 << 31)
-        | ((bus as u32) << 16)
-        | ((slot as u32) << 11)
-        | ((func as u32) << 8)
-        | ((offset as u32) & 0xFC);
-    unsafe {
-        crate::io::outl(0xCF8, address);
-        crate::io::outl(0xCFC, val);
-    }
+    config_write_u32(bus, slot, func, offset, val);
 }
 
 
@@ -159,14 +162,28 @@ pub fn enable_bus_master_and_mem(bus: u8, slot: u8, func: u8) {
     write_u32(bus, slot, func, 0x04, updated);
 }
 
-pub fn read_bar64(bus: u8, slot: u8, func: u8) -> u64 {
-    let bar0 = read_u32(bus, slot, func, 0x10);
-    let is_64bit = ((bar0 >> 1) & 0x3) == 0x2;
-    let low = (bar0 & 0xFFFF_FFF0) as u64;
-    if is_64bit {
-        let bar1 = read_u32(bus, slot, func, 0x14) as u64;
-        low | (bar1 << 32)
+/// Читает Base Address Register по индексу (0..5). Поддерживает 32- и
+/// 64-битные BAR, а также I/O BAR (возвращает адрес без служебных битов).
+pub fn read_bar_at(bus: u8, slot: u8, func: u8, bar: u8) -> u64 {
+    if bar > 5 {
+        return 0;
+    }
+    let offset = 0x10 + bar * 4;
+    let value = config_read_u32(bus, slot, func, offset);
+    if (value & 1) != 0 {
+        // I/O пространство
+        return (value & !0x3) as u64;
+    }
+    let is_64bit = ((value >> 1) & 0x3) == 0x2;
+    let low = (value & 0xFFFF_FFF0) as u64;
+    if is_64bit && bar < 5 {
+        let high = config_read_u32(bus, slot, func, offset + 4) as u64;
+        low | (high << 32)
     } else {
         low
     }
+}
+
+pub fn read_bar64(bus: u8, slot: u8, func: u8) -> u64 {
+    read_bar_at(bus, slot, func, 0)
 }

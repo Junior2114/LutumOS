@@ -98,13 +98,18 @@ unsafe fn probe_drive(
         return None;
     }
 
+    let mut drq_spins = 0u32;
     loop {
         let st = inb(io_base + 7);
-        if (st & ATA_SR_ERR) != 0 {
+        if (st & (ATA_SR_ERR | ATA_SR_DF)) != 0 {
             return None;
         }
         if (st & ATA_SR_DRQ) != 0 {
             break;
+        }
+        drq_spins += 1;
+        if drq_spins > 1_000_000 {
+            return None;
         }
     }
 
@@ -126,6 +131,11 @@ unsafe fn probe_drive(
     }
     if model.is_empty() {
         model.push_str("Generic ATA Drive");
+    }
+
+    // Слово 49, бит 9: устройство поддерживает LBA. Без LBA работать нельзя.
+    if (ident[49] & (1 << 9)) == 0 {
+        return None;
     }
 
     // Бит 10 в слове 83 указывает на поддержку LBA48
@@ -179,6 +189,108 @@ pub fn list_drives() -> Vec<AtaDrive> {
     DRIVES.lock().clone()
 }
 
+/// Программный сброс канала ATA (SRST). Используется для повтора после ошибки.
+unsafe fn soft_reset(ctrl_base: u16) {
+    outb(ctrl_base, 0x04);
+    io_wait(ctrl_base);
+    io_wait(ctrl_base);
+    outb(ctrl_base, 0x00);
+    io_wait(ctrl_base);
+    for _ in 0..1_000_000 {
+        if (inb(ctrl_base) & ATA_SR_BSY) == 0 {
+            break;
+        }
+    }
+}
+
+fn check_range(drive: &AtaDrive, lba: u64, sector_count: u8) -> Result<(), &'static str> {
+    if sector_count == 0 || drive.sectors == 0 {
+        return Ok(());
+    }
+    match lba.checked_add(sector_count as u64) {
+        Some(end) if end <= drive.sectors => Ok(()),
+        _ => Err("LBA out of range"),
+    }
+}
+
+/// Записывает адрес и команду чтения/записи. Возвращает, выбран ли режим LBA48.
+unsafe fn issue_rw_command(
+    drive: &AtaDrive,
+    lba: u64,
+    sector_count: u8,
+    write: bool,
+) -> Result<bool, &'static str> {
+    let io_base = drive.io_base;
+    let ctrl_base = drive.ctrl_base;
+    let slave_bit = if drive.is_slave { 0x10 } else { 0x00 };
+    let end = lba.saturating_add(sector_count as u64);
+    let use_lba48 = drive.is_lba48 && (lba >= 0x0FFF_FFFF || end > 0x0FFF_FFFF);
+
+    poll_ready(io_base, false)?;
+
+    if use_lba48 {
+        outb(io_base + 6, 0x40 | slave_bit);
+        io_wait(ctrl_base);
+
+        outb(io_base + 2, 0);
+        outb(io_base + 3, ((lba >> 24) & 0xFF) as u8);
+        outb(io_base + 4, ((lba >> 32) & 0xFF) as u8);
+        outb(io_base + 5, ((lba >> 40) & 0xFF) as u8);
+
+        outb(io_base + 2, sector_count);
+        outb(io_base + 3, (lba & 0xFF) as u8);
+        outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
+        outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
+
+        outb(
+            io_base + 7,
+            if write { ATA_CMD_WRITE_PIO_EXT } else { ATA_CMD_READ_PIO_EXT },
+        );
+    } else {
+        if lba >= 0x0FFF_FFFF {
+            return Err("LBA28 out of range");
+        }
+        outb(io_base + 6, 0xE0 | slave_bit | ((lba >> 24) & 0x0F) as u8);
+        io_wait(ctrl_base);
+
+        outb(io_base + 2, sector_count);
+        outb(io_base + 3, (lba & 0xFF) as u8);
+        outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
+        outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
+
+        outb(
+            io_base + 7,
+            if write { ATA_CMD_WRITE_PIO } else { ATA_CMD_READ_PIO },
+        );
+    }
+
+    Ok(use_lba48)
+}
+
+unsafe fn read_sectors_raw(
+    drive: &AtaDrive,
+    lba: u64,
+    sector_count: u8,
+    out_buf: &mut [u8],
+) -> Result<(), &'static str> {
+    let io_base = drive.io_base;
+    let ctrl_base = drive.ctrl_base;
+    issue_rw_command(drive, lba, sector_count, false)?;
+
+    for s in 0..(sector_count as usize) {
+        io_wait(ctrl_base);
+        poll_ready(io_base, true)?;
+
+        let offset = s * 512;
+        for w in 0..256 {
+            let word = inw(io_base);
+            out_buf[offset + w * 2] = (word & 0xFF) as u8;
+            out_buf[offset + w * 2 + 1] = (word >> 8) as u8;
+        }
+    }
+    Ok(())
+}
+
 pub fn read_sectors(
     drive_idx: usize,
     lba: u64,
@@ -195,57 +307,45 @@ pub fn read_sectors(
 
     let drives = DRIVES.lock();
     let drive = drives.get(drive_idx).ok_or("Drive not found")?;
+    check_range(drive, lba, sector_count)?;
+
+    match unsafe { read_sectors_raw(drive, lba, sector_count, out_buf) } {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Один повтор после программного сброса канала.
+            unsafe { soft_reset(drive.ctrl_base) };
+            unsafe { read_sectors_raw(drive, lba, sector_count, out_buf) }.map_err(|_| e)
+        }
+    }
+}
+
+unsafe fn write_sectors_raw(
+    drive: &AtaDrive,
+    lba: u64,
+    sector_count: u8,
+    data: &[u8],
+) -> Result<(), &'static str> {
     let io_base = drive.io_base;
     let ctrl_base = drive.ctrl_base;
-    let slave_bit = if drive.is_slave { 0x10 } else { 0x00 };
-    let use_lba48 = drive.is_lba48 && lba >= 0x0FFF_FFFF;
+    let use_lba48 = issue_rw_command(drive, lba, sector_count, true)?;
 
-    unsafe {
-        poll_ready(io_base, false)?;
+    for s in 0..(sector_count as usize) {
+        io_wait(ctrl_base);
+        poll_ready(io_base, true)?;
 
-        if use_lba48 {
-            outb(io_base + 6, 0x40 | slave_bit);
-            io_wait(ctrl_base);
-
-            outb(io_base + 2, 0);
-            outb(io_base + 3, ((lba >> 24) & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 32) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 40) & 0xFF) as u8);
-
-            outb(io_base + 2, sector_count);
-            outb(io_base + 3, (lba & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
-
-            outb(io_base + 7, ATA_CMD_READ_PIO_EXT);
-        } else {
-            if lba >= 0x0FFF_FFFF {
-                return Err("LBA28 out of range");
-            }
-            outb(io_base + 6, 0xE0 | slave_bit | ((lba >> 24) & 0x0F) as u8);
-            io_wait(ctrl_base);
-
-            outb(io_base + 2, sector_count);
-            outb(io_base + 3, (lba & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
-
-            outb(io_base + 7, ATA_CMD_READ_PIO);
-        }
-
-        for s in 0..(sector_count as usize) {
-            io_wait(ctrl_base);
-            poll_ready(io_base, true)?;
-
-            let offset = s * 512;
-            for w in 0..256 {
-                let word = inw(io_base);
-                out_buf[offset + w * 2] = (word & 0xFF) as u8;
-                out_buf[offset + w * 2 + 1] = (word >> 8) as u8;
-            }
+        let offset = s * 512;
+        for w in 0..256 {
+            let lo = data[offset + w * 2] as u16;
+            let hi = data[offset + w * 2 + 1] as u16;
+            outw(io_base, lo | (hi << 8));
         }
     }
 
+    outb(
+        io_base + 7,
+        if use_lba48 { ATA_CMD_CACHE_FLUSH_EXT } else { ATA_CMD_CACHE_FLUSH },
+    );
+    poll_ready(io_base, false)?;
     Ok(())
 }
 
@@ -265,59 +365,13 @@ pub fn write_sectors(
 
     let drives = DRIVES.lock();
     let drive = drives.get(drive_idx).ok_or("Drive not found")?;
-    let io_base = drive.io_base;
-    let ctrl_base = drive.ctrl_base;
-    let slave_bit = if drive.is_slave { 0x10 } else { 0x00 };
-    let use_lba48 = drive.is_lba48 && lba >= 0x0FFF_FFFF;
+    check_range(drive, lba, sector_count)?;
 
-    unsafe {
-        poll_ready(io_base, false)?;
-
-        if use_lba48 {
-            outb(io_base + 6, 0x40 | slave_bit);
-            io_wait(ctrl_base);
-
-            outb(io_base + 2, 0);
-            outb(io_base + 3, ((lba >> 24) & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 32) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 40) & 0xFF) as u8);
-
-            outb(io_base + 2, sector_count);
-            outb(io_base + 3, (lba & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
-
-            outb(io_base + 7, ATA_CMD_WRITE_PIO_EXT);
-        } else {
-            if lba >= 0x0FFF_FFFF {
-                return Err("LBA28 out of range");
-            }
-            outb(io_base + 6, 0xE0 | slave_bit | ((lba >> 24) & 0x0F) as u8);
-            io_wait(ctrl_base);
-
-            outb(io_base + 2, sector_count);
-            outb(io_base + 3, (lba & 0xFF) as u8);
-            outb(io_base + 4, ((lba >> 8) & 0xFF) as u8);
-            outb(io_base + 5, ((lba >> 16) & 0xFF) as u8);
-
-            outb(io_base + 7, ATA_CMD_WRITE_PIO);
+    match unsafe { write_sectors_raw(drive, lba, sector_count, data) } {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            unsafe { soft_reset(drive.ctrl_base) };
+            unsafe { write_sectors_raw(drive, lba, sector_count, data) }.map_err(|_| e)
         }
-
-        for s in 0..(sector_count as usize) {
-            io_wait(ctrl_base);
-            poll_ready(io_base, true)?;
-
-            let offset = s * 512;
-            for w in 0..256 {
-                let lo = data[offset + w * 2] as u16;
-                let hi = data[offset + w * 2 + 1] as u16;
-                outw(io_base, lo | (hi << 8));
-            }
-        }
-
-        outb(io_base + 7, if use_lba48 { ATA_CMD_CACHE_FLUSH_EXT } else { ATA_CMD_CACHE_FLUSH });
-        poll_ready(io_base, false)?;
     }
-
-    Ok(())
 }

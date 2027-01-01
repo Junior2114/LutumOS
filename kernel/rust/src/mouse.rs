@@ -158,7 +158,13 @@ pub fn handle_irq() {
 
 fn apply_packet(m: &mut MouseState, with_wheel: bool) {
     let flags = m.packet[0];
+    // Кнопки обновляем всегда, даже при переполнении счётчиков.
+    m.left_btn = (flags & 0x01) != 0;
+    m.right_btn = (flags & 0x02) != 0;
     if (flags & 0xC0) != 0 {
+        // Биты переполнения X/Y: координаты в пакете недостоверны,
+        // но состояние кнопок уже обновлено.
+        m.dirty = true;
         return;
     }
 
@@ -167,8 +173,6 @@ fn apply_packet(m: &mut MouseState, with_wheel: bool) {
 
     m.x = (m.x + dx).clamp(0, m.max_x);
     m.y = (m.y - dy).clamp(0, m.max_y);
-    m.left_btn = (flags & 0x01) != 0;
-    m.right_btn = (flags & 0x02) != 0;
 
     if with_wheel {
         // Младшие 4 бита со знаком (от -8 до +7): > 0 прокрутка вниз, < 0 прокрутка вверх

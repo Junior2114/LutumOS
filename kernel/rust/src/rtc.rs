@@ -89,8 +89,20 @@ pub fn read_time() -> Option<RtcTime> {
         return None;
     }
 
+    // Век: регистр CMOS 0x32 (обычно 19..21). Если он недоступен или
+    // выглядит недостоверно, считаем век 2000-х.
+    let mut century = read_reg(0x32);
+    if reg_b & 0x04 == 0 {
+        century = bcd_to_bin(century);
+    }
+    let year = if (19..=29).contains(&century) {
+        (century as u16) * 100 + y as u16
+    } else {
+        2000 + y as u16
+    };
+
     Some(RtcTime {
-        year: 2000 + y as u16,
+        year,
         month: mo,
         day: d,
         hour: h,

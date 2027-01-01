@@ -24,6 +24,7 @@ pub enum KeyEvent {
 
 static SHIFT_PRESSED: AtomicBool = AtomicBool::new(false);
 static ALT_PRESSED: AtomicBool = AtomicBool::new(false);
+static CAPS_LOCK: AtomicBool = AtomicBool::new(false);
 static EXTENDED_PREFIX: AtomicBool = AtomicBool::new(false);
 static CURRENT_LAYOUT: AtomicU8 = AtomicU8::new(Layout::En as u8);
 
@@ -158,11 +159,29 @@ pub fn handle_irq() {
         0xB8 => {
             ALT_PRESSED.store(false, Ordering::Relaxed);
         }
+        0x3A => {
+            // Caps Lock: переключаем регистр букв.
+            let cur = CAPS_LOCK.load(Ordering::Relaxed);
+            CAPS_LOCK.store(!cur, Ordering::Relaxed);
+        }
+        0xBA => {}
         code if code & 0x80 != 0 => {}
         code if (code as usize) < EN_MAP.len() => {
             let idx = code as usize;
-            let shift = SHIFT_PRESSED.load(Ordering::Relaxed);
-            let ch = match (get_layout(), shift) {
+            let layout = get_layout();
+            let base_shift = SHIFT_PRESSED.load(Ordering::Relaxed);
+            let caps = CAPS_LOCK.load(Ordering::Relaxed);
+            // Caps Lock меняет регистр только букв; Shift в паре с ним отменяет его.
+            let unshifted = match layout {
+                Layout::En => EN_MAP[idx],
+                Layout::Ru => RU_MAP[idx],
+            };
+            let shift = if caps && unshifted.is_alphabetic() {
+                !base_shift
+            } else {
+                base_shift
+            };
+            let ch = match (layout, shift) {
                 (Layout::En, false) => EN_MAP[idx],
                 (Layout::En, true) => EN_SHIFT_MAP[idx],
                 (Layout::Ru, false) => RU_MAP[idx],
