@@ -1,3 +1,5 @@
+//! Раскладка рабочего стола, сохранение позиций окон и анимации.
+
 use crate::graphics::Rect;
 use crate::lutumfs;
 use crate::timer;
@@ -79,7 +81,13 @@ pub(super) fn save_layout(state: &DesktopState) {
             WindowVisibility::Minimized => 1,
             WindowVisibility::Open => 2,
         };
-        buf.push(if vis == 0 { '0' } else if vis == 1 { '1' } else { '2' });
+        buf.push(if vis == 0 {
+            '0'
+        } else if vis == 1 {
+            '1'
+        } else {
+            '2'
+        });
         buf.push('\n');
     }
     let _ = lutumfs::write_file_in(lutumfs::ROOT_INODE, "desktop.cfg", buf.as_bytes());
@@ -226,7 +234,12 @@ pub fn init(width: usize, height: usize) {
     state.term.maximized = true;
     state.term.restore_bounds = Rect::new(140, 62, 680, 490);
     state.active_app = Some(AppId::Terminal);
-    state.z_order = [AppId::Editor, AppId::Resources, AppId::Files, AppId::Terminal];
+    state.z_order = [
+        AppId::Editor,
+        AppId::Resources,
+        AppId::Files,
+        AppId::Terminal,
+    ];
 
     load_layout(&mut state);
 

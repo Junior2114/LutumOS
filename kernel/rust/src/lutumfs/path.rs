@@ -1,3 +1,5 @@
+//! LutumFS: разрешение путей и проверка имён.
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -138,7 +140,11 @@ pub fn resolve_parent_and_name_locked(
     }
 
     if let Some(slash_pos) = trimmed.rfind('/') {
-        let dir_part = if slash_pos == 0 { "/" } else { &trimmed[..slash_pos] };
+        let dir_part = if slash_pos == 0 {
+            "/"
+        } else {
+            &trimmed[..slash_pos]
+        };
         let name_part = &trimmed[slash_pos + 1..];
         if !is_valid_name(name_part) {
             return Err("Некорректное имя");
@@ -152,4 +158,3 @@ pub fn resolve_parent_and_name_locked(
         Ok((cwd_inode, String::from(trimmed)))
     }
 }
-

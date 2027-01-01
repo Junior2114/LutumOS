@@ -1,3 +1,5 @@
+//! Терминал: состояние, буфер строк и темы оформления.
+
 use crate::graphics::{Color, Rect};
 use crate::sync::IrqMutex;
 use alloc::string::String;
@@ -15,7 +17,6 @@ pub const COL_FG_RED: Color = Color::rgb(255, 107, 107);
 pub const COL_FG_MUTED: Color = Color::rgb(149, 165, 166);
 pub(super) const COL_SCROLL_TRACK: Color = Color::rgb(24, 32, 42);
 pub(super) const COL_STATUS_BAR: Color = Color::rgb(20, 27, 36);
-
 
 #[derive(Copy, Clone)]
 pub(super) struct TermTheme {
@@ -159,6 +160,6 @@ pub(super) fn push_text_unlocked(state: &mut TerminalState, text: &str, color: C
         }
     }
     state.scroll_offset = 0;
-            state.scroll_target = 0;
+    state.scroll_target = 0;
     state.dirty = true;
 }

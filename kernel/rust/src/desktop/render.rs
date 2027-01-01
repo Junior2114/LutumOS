@@ -1,3 +1,5 @@
+//! Сборка и вывод кадра рабочего стола.
+
 use crate::graphics::{self, Color, Rect};
 use crate::keyboard;
 use crate::{editor, explorer, rtc, sysmon, terminal, timer};
@@ -21,7 +23,6 @@ pub fn render(
     let now_sec = ticks / 100;
     let blink_on = (ticks / 50).is_multiple_of(2);
 
-    
     let mut state = DESKTOP.lock();
     let dt = ticks.saturating_sub(state.last_tick).clamp(1, 10) as i32;
     state.last_tick = ticks;
@@ -103,7 +104,11 @@ pub fn render(
         if dx != 0 {
             let step = (dx * 22 / 100).clamp(-6, 6);
             let step = if step == 0 {
-                if dx > 0 { 1 } else { -1 }
+                if dx > 0 {
+                    1
+                } else {
+                    -1
+                }
             } else {
                 step
             };
@@ -144,7 +149,12 @@ pub fn render(
     }
 
     // Обработка окон от верхнего к нижнему
-    let top_to_bottom = [state.z_order[3], state.z_order[2], state.z_order[1], state.z_order[0]];
+    let top_to_bottom = [
+        state.z_order[3],
+        state.z_order[2],
+        state.z_order[1],
+        state.z_order[0],
+    ];
     let mut press_consumed = layout.taskbar.contains(mx, my);
     let mut explorer_click_pending = false;
     let mut editor_click_pending = false;
@@ -390,40 +400,104 @@ pub fn render(
 
     // Плавные переходы фокуса окна и кнопок заголовка
     {
-        let t = if term_open && state.active_app == Some(AppId::Terminal) { 255 } else { 0 };
+        let t = if term_open && state.active_app == Some(AppId::Terminal) {
+            255
+        } else {
+            0
+        };
         let mut ch = tick_fade(&mut state.term.focus_alpha, t, dt);
-        let t = if term_open && state.term.min_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if term_open && state.term.min_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ch |= tick_fade(&mut state.term.min_hover_alpha, t, dt);
-        let t = if term_open && state.term.max_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if term_open && state.term.max_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ch |= tick_fade(&mut state.term.max_hover_alpha, t, dt);
-        let t = if term_open && state.term.close_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if term_open && state.term.close_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ch |= tick_fade(&mut state.term.close_hover_alpha, t, dt);
 
-        let t = if res_open && state.active_app == Some(AppId::Resources) { 255 } else { 0 };
+        let t = if res_open && state.active_app == Some(AppId::Resources) {
+            255
+        } else {
+            0
+        };
         let mut cr = tick_fade(&mut state.res.focus_alpha, t, dt);
-        let t = if res_open && state.res.min_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if res_open && state.res.min_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cr |= tick_fade(&mut state.res.min_hover_alpha, t, dt);
-        let t = if res_open && state.res.max_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if res_open && state.res.max_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cr |= tick_fade(&mut state.res.max_hover_alpha, t, dt);
-        let t = if res_open && state.res.close_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if res_open && state.res.close_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cr |= tick_fade(&mut state.res.close_hover_alpha, t, dt);
 
-        let t = if files_open && state.active_app == Some(AppId::Files) { 255 } else { 0 };
+        let t = if files_open && state.active_app == Some(AppId::Files) {
+            255
+        } else {
+            0
+        };
         let mut cf = tick_fade(&mut state.files.focus_alpha, t, dt);
-        let t = if files_open && state.files.min_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if files_open && state.files.min_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cf |= tick_fade(&mut state.files.min_hover_alpha, t, dt);
-        let t = if files_open && state.files.max_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if files_open && state.files.max_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cf |= tick_fade(&mut state.files.max_hover_alpha, t, dt);
-        let t = if files_open && state.files.close_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if files_open && state.files.close_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         cf |= tick_fade(&mut state.files.close_hover_alpha, t, dt);
 
-        let t = if edit_open && state.active_app == Some(AppId::Editor) { 255 } else { 0 };
+        let t = if edit_open && state.active_app == Some(AppId::Editor) {
+            255
+        } else {
+            0
+        };
         let mut ce = tick_fade(&mut state.edit.focus_alpha, t, dt);
-        let t = if edit_open && state.edit.min_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if edit_open && state.edit.min_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ce |= tick_fade(&mut state.edit.min_hover_alpha, t, dt);
-        let t = if edit_open && state.edit.max_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if edit_open && state.edit.max_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ce |= tick_fade(&mut state.edit.max_hover_alpha, t, dt);
-        let t = if edit_open && state.edit.close_btn().contains(mx, my) { 255 } else { 0 };
+        let t = if edit_open && state.edit.close_btn().contains(mx, my) {
+            255
+        } else {
+            0
+        };
         ce |= tick_fade(&mut state.edit.close_hover_alpha, t, dt);
 
         if ch || cr || cf || ce {
@@ -433,7 +507,12 @@ pub fn render(
 
     // Плавное подсвечивание кнопок панели задач
     {
-        let hov = [hover_term_task, hover_res_task, hover_files_task, hover_edit_task];
+        let hov = [
+            hover_term_task,
+            hover_res_task,
+            hover_files_task,
+            hover_edit_task,
+        ];
         for (i, is_hover) in hov.iter().enumerate() {
             let t = if *is_hover { 255 } else { 0 };
             if tick_fade(&mut state.task_hover[i], t, dt) {
@@ -610,8 +689,20 @@ pub fn render(
         let desktop_area = Rect::new(0, 0, screen_w, screen_h - TASKBAR_HEIGHT);
         canvas.fill_gradient_v3(desktop_area, COL_BG_TOP, COL_BG_MID, COL_BG_BOTTOM);
         // Крупные мягкие свечения для современного фона.
-        canvas.fill_glow(screen_w / 3, screen_h / 3, 220, Color::rgb(40, 120, 200), 40);
-        canvas.fill_glow((screen_w * 2) / 3, (screen_h * 2) / 3, 260, Color::rgb(20, 180, 160), 34);
+        canvas.fill_glow(
+            screen_w / 3,
+            screen_h / 3,
+            220,
+            Color::rgb(40, 120, 200),
+            40,
+        );
+        canvas.fill_glow(
+            (screen_w * 2) / 3,
+            (screen_h * 2) / 3,
+            260,
+            Color::rgb(20, 180, 160),
+            34,
+        );
         draw_ambient(canvas, desktop_area, ticks);
         draw_subtle_grid(canvas, desktop_area);
         draw_system_widget(canvas, layout.status_card, actual_layout, ticks);
@@ -785,10 +876,21 @@ pub fn render(
             let radius = 6 + (r.age * 46) / 1000;
             let alpha = ((1000 - r.age) * 180 / 1000) as u8;
             canvas.draw_circle_outline(r.x, r.y, radius, Color::rgb(180, 240, 230), alpha);
-            canvas.draw_circle_outline(r.x, r.y, (radius * 2) / 3, Color::rgb(255, 255, 255), (alpha / 2).max(20));
-            canvas.fill_glow(r.x, r.y, radius / 3 + 2, Color::rgb(200, 255, 240), (alpha / 4).max(8));
+            canvas.draw_circle_outline(
+                r.x,
+                r.y,
+                (radius * 2) / 3,
+                Color::rgb(255, 255, 255),
+                (alpha / 2).max(20),
+            );
+            canvas.fill_glow(
+                r.x,
+                r.y,
+                radius / 3 + 2,
+                Color::rgb(200, 255, 240),
+                (alpha / 4).max(8),
+            );
         }
-
     });
 
     // Курсор рисуется после кэширования сцены: кэш остаётся без курсора,

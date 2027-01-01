@@ -1,11 +1,11 @@
 #![allow(suspicious_runtime_symbol_definitions)]
 #![no_std]
 
+//! Ядро LutumOS: точка входа и функции работы с памятью.
+
 extern crate alloc;
 
 pub mod ata;
-pub mod lutumfs;
-pub mod nvme;
 pub mod desktop;
 pub mod editor;
 pub mod explorer;
@@ -17,7 +17,9 @@ pub mod heap;
 pub mod idt;
 pub mod io;
 pub mod keyboard;
+pub mod lutumfs;
 pub mod mouse;
+pub mod nvme;
 pub mod pci;
 pub mod pmm;
 pub mod rtc;
@@ -81,10 +83,9 @@ pub extern "C" fn kmain() -> ! {
                 if explorer::handle_key_event(ev) {
                     ui_dirty = true;
                 }
-            } else if desktop::is_editor_input_active()
-                && editor::handle_key_event(ev) {
-                    ui_dirty = true;
-                }
+            } else if desktop::is_editor_input_active() && editor::handle_key_event(ev) {
+                ui_dirty = true;
+            }
         }
 
         let (mx, my, left_btn, wheel_delta, mouse_changed) = mouse::take_state();

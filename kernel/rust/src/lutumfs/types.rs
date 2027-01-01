@@ -1,3 +1,5 @@
+//! LutumFS: константы, суперблок, inode и состояние ФС.
+
 use crate::sync::IrqMutex;
 use alloc::string::String;
 use alloc::vec::Vec;

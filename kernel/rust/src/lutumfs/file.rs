@@ -1,3 +1,5 @@
+//! LutumFS: чтение и запись файлов.
+
 use crate::timer;
 use alloc::vec::Vec;
 
@@ -6,7 +8,10 @@ use super::path::*;
 use super::types::*;
 
 /// Освобождает все блоки файла (прямые, косвенный и его содержимое) в битовой карте.
-pub fn free_inode_blocks_locked(st: &mut LutumFsState, inode: &DiskInode) -> Result<(), &'static str> {
+pub fn free_inode_blocks_locked(
+    st: &mut LutumFsState,
+    inode: &DiskInode,
+) -> Result<(), &'static str> {
     let drive_idx = st.drive_idx;
     let mut to_free: Vec<u32> = Vec::with_capacity(DIRECT_BLOCKS + POINTERS_PER_BLOCK + 1);
     let blocks = inode.blocks;
@@ -23,7 +28,8 @@ pub fn free_inode_blocks_locked(st: &mut LutumFsState, inode: &DiskInode) -> Res
         if read_block(drive_idx, indirect, &mut iblk).is_ok() {
             for i in 0..POINTERS_PER_BLOCK {
                 let off = i * 4;
-                let b = u32::from_le_bytes([iblk[off], iblk[off + 1], iblk[off + 2], iblk[off + 3]]);
+                let b =
+                    u32::from_le_bytes([iblk[off], iblk[off + 1], iblk[off + 2], iblk[off + 3]]);
                 if b >= DATA_START_BLOCK && b < st.total_blocks {
                     to_free.push(b);
                 }
@@ -70,7 +76,9 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
         }
     }
 
-    let slot_idx = target_idx.or(free_idx).ok_or("Достигнут лимит файлов (1024)")?;
+    let slot_idx = target_idx
+        .or(free_idx)
+        .ok_or("Достигнут лимит файлов (1024)")?;
     let old_inode = st.inodes[slot_idx];
     let drive_idx = st.drive_idx;
     let total_blocks = st.total_blocks;
@@ -85,15 +93,15 @@ pub fn write_file_in(cwd_inode: u16, path: &str, data: &[u8]) -> Result<(), &'st
     // их нельзя занять повторно, пока новый inode не записан на диск.
     let mut block_numbers: Vec<u32> = Vec::with_capacity(needed_blocks);
     for _ in 0..needed_blocks {
-        let blk_num = alloc_data_block(&mut st.bitmap, total_blocks)
-            .ok_or("Недостаточно места на диске")?;
+        let blk_num =
+            alloc_data_block(&mut st.bitmap, total_blocks).ok_or("Недостаточно места на диске")?;
         block_numbers.push(blk_num);
     }
 
     // Косвенный блок выделяем сразу, чтобы битовая карта сохранялась согласованно.
     let indirect_num = if needed_blocks > DIRECT_BLOCKS {
-        let n = alloc_data_block(&mut st.bitmap, total_blocks)
-            .ok_or("Недостаточно места на диске")?;
+        let n =
+            alloc_data_block(&mut st.bitmap, total_blocks).ok_or("Недостаточно места на диске")?;
         Some(n)
     } else {
         None

@@ -1,3 +1,5 @@
+//! Примитивы синхронизации: IrqMutex, SpinMutex, SyncCell.
+
 use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
@@ -125,8 +127,6 @@ impl<T> Drop for SpinMutexGuard<'_, T> {
         self.mutex.locked.store(false, Ordering::Release);
     }
 }
-
-
 
 /// Обёртка для статических аппаратных структур (GDT, IDT, TSS), требующих фиксированного адреса.
 #[repr(transparent)]

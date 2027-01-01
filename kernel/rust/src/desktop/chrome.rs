@@ -1,8 +1,11 @@
+//! Отрисовка рамок окон, панели задач и курсора.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::keyboard::Layout;
 
 use super::state::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_window_frame(
     canvas: &mut Canvas,
     win: Rect,
@@ -52,7 +55,12 @@ pub(super) fn draw_window_frame(
     canvas.fill_rounded_rect(win, 12, COL_WIN_BODY);
     // Лёгкий градиент по телу окна: верх чуть светлее.
     canvas.fill_gradient_v(
-        Rect::new(win.x + 1, win.y + TITLEBAR_HEIGHT + 1, win.w - 2, win.h - TITLEBAR_HEIGHT - 2),
+        Rect::new(
+            win.x + 1,
+            win.y + TITLEBAR_HEIGHT + 1,
+            win.w - 2,
+            win.h - TITLEBAR_HEIGHT - 2,
+        ),
         Color::rgb(26, 36, 48),
         COL_WIN_BODY,
     );
@@ -79,13 +87,7 @@ pub(super) fn draw_window_frame(
         18 + focus / 8,
     );
 
-    canvas.fill_glow(
-        win.x + 17,
-        win.y + 16,
-        9,
-        accent,
-        22 + focus / 4,
-    );
+    canvas.fill_glow(win.x + 17, win.y + 16, 9, accent, 22 + focus / 4);
     canvas.fill_rounded_rect(Rect::new(win.x + 12, win.y + 11, 10, 10), 5, accent);
     canvas.draw_text(
         win.x + 30,
@@ -95,9 +97,24 @@ pub(super) fn draw_window_frame(
         1,
     );
 
-    let max_rect = Rect::new(win.x + win.w - WIN_CTRL_W * 3, win.y, WIN_CTRL_W, TITLEBAR_HEIGHT);
-    let min_rect = Rect::new(win.x + win.w - WIN_CTRL_W * 2, win.y, WIN_CTRL_W, TITLEBAR_HEIGHT);
-    let close_rect = Rect::new(win.x + win.w - WIN_CTRL_W, win.y, WIN_CTRL_W, TITLEBAR_HEIGHT);
+    let max_rect = Rect::new(
+        win.x + win.w - WIN_CTRL_W * 3,
+        win.y,
+        WIN_CTRL_W,
+        TITLEBAR_HEIGHT,
+    );
+    let min_rect = Rect::new(
+        win.x + win.w - WIN_CTRL_W * 2,
+        win.y,
+        WIN_CTRL_W,
+        TITLEBAR_HEIGHT,
+    );
+    let close_rect = Rect::new(
+        win.x + win.w - WIN_CTRL_W,
+        win.y,
+        WIN_CTRL_W,
+        TITLEBAR_HEIGHT,
+    );
 
     // Закруглённые подложки кнопок управления.
     canvas.fill_rounded_rect_alpha(max_rect.inset(4, 4), 6, COL_BTN_HOVER, hover_max);
@@ -122,8 +139,16 @@ pub(super) fn draw_window_frame(
 
     // Иконка «закрыть»: крестик.
     for i in 0..11i32 {
-        canvas.set_pixel(close_rect.x + 10 + i, close_rect.y + 10 + i, COL_TEXT_SUBTLE.lerp(COL_TEXT_PRIMARY, hover_close));
-        canvas.set_pixel(close_rect.x + 10 + i, close_rect.y + 20 - i, COL_TEXT_SUBTLE.lerp(COL_TEXT_PRIMARY, hover_close));
+        canvas.set_pixel(
+            close_rect.x + 10 + i,
+            close_rect.y + 10 + i,
+            COL_TEXT_SUBTLE.lerp(COL_TEXT_PRIMARY, hover_close),
+        );
+        canvas.set_pixel(
+            close_rect.x + 10 + i,
+            close_rect.y + 20 - i,
+            COL_TEXT_SUBTLE.lerp(COL_TEXT_PRIMARY, hover_close),
+        );
     }
 
     canvas.fill_rect(
@@ -148,13 +173,18 @@ pub(super) fn draw_window_frame(
         let tri = if phase < 45 { phase } else { 90 - phase };
         let pulse_alpha = (28 + (tri * 40) / 45) as u8;
         let glow_r = 16 + (tri / 9);
-        canvas.fill_glow(win.x + win.w / 2, win.y + win.h / 2, win.w.min(win.h) / 3 + glow_r, accent, pulse_alpha / 4);
+        canvas.fill_glow(
+            win.x + win.w / 2,
+            win.y + win.h / 2,
+            win.w.min(win.h) / 3 + glow_r,
+            accent,
+            pulse_alpha / 4,
+        );
         canvas.fill_glow(win.x + 17, win.y + 16, 12 + tri / 6, accent, pulse_alpha);
     }
 
     canvas.draw_rounded_rect_outline(win, 12, 1, border);
 }
-
 
 const TASKBAR_BTN_RADIUS: i32 = 10;
 
@@ -165,14 +195,7 @@ fn draw_taskbar_separator(canvas: &mut Canvas, x: i32, y_top: i32, h: i32) {
 }
 
 /// Маленькая иконка приложения 20x20 для панели задач.
-fn draw_taskbar_icon(
-    canvas: &mut Canvas,
-    x: i32,
-    y: i32,
-    app: AppId,
-    accent: Color,
-    hover: u8,
-) {
+fn draw_taskbar_icon(canvas: &mut Canvas, x: i32, y: i32, app: AppId, accent: Color, hover: u8) {
     let dark = Color::rgb(10, 16, 24);
     match app {
         AppId::Terminal => {
@@ -185,7 +208,11 @@ fn draw_taskbar_icon(
             let base = accent.blend_over(dark, 85 + hover / 8);
             canvas.fill_rounded_rect(Rect::new(x + 1, y + 3, 10, 6), 2, base);
             canvas.fill_rounded_rect(Rect::new(x, y + 6, 20, 12), 3, base);
-            canvas.fill_rect_alpha(Rect::new(x + 2, y + 8, 16, 1), Color::rgb(255, 255, 255), 70);
+            canvas.fill_rect_alpha(
+                Rect::new(x + 2, y + 8, 16, 1),
+                Color::rgb(255, 255, 255),
+                70,
+            );
         }
         AppId::Resources => {
             let bars = [(2, 6), (8, 10), (14, 14)];
@@ -198,12 +225,19 @@ fn draw_taskbar_icon(
             let paper = Color::rgb(232, 238, 244);
             canvas.fill_rounded_rect(Rect::new(x + 4, y + 1, 13, 18), 2, paper);
             canvas.fill_rect(Rect::new(x + 6, y + 6, 9, 2), accent);
-            canvas.fill_rect(Rect::new(x + 6, y + 10, 9, 2), accent.blend_over(paper, 150));
-            canvas.fill_rect(Rect::new(x + 6, y + 14, 6, 2), accent.blend_over(paper, 150));
+            canvas.fill_rect(
+                Rect::new(x + 6, y + 10, 9, 2),
+                accent.blend_over(paper, 150),
+            );
+            canvas.fill_rect(
+                Rect::new(x + 6, y + 14, 6, 2),
+                accent.blend_over(paper, 150),
+            );
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_taskbar_app_button(
     canvas: &mut Canvas,
     rect: Rect,
@@ -273,7 +307,7 @@ pub(super) fn draw_taskbar_app_button(
     }
 }
 
-
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_taskbar(
     canvas: &mut Canvas,
     layout: &StaticLayout,
@@ -495,7 +529,6 @@ pub(super) fn draw_taskbar(
     canvas.draw_text(clock_text_x, clock_box.y + 18, date_str, COL_TEXT_SUBTLE, 1);
 }
 
-
 pub(super) fn draw_cursor<F: FnMut(i32, i32, Color)>(
     x: i32,
     y: i32,
@@ -645,8 +678,6 @@ pub(super) fn draw_cursor<F: FnMut(i32, i32, Color)>(
     }
 }
 
-
-
 pub(super) fn draw_cursor_canvas(canvas: &mut Canvas, x: i32, y: i32, shape: CursorShape) {
     // Мягкая тень под курсором: полупрозрачный сдвиг на 1 пиксель вправо
     // и на 2 вниз. Она рисуется только под непрозрачными пикселями курсора.
@@ -655,4 +686,3 @@ pub(super) fn draw_cursor_canvas(canvas: &mut Canvas, x: i32, y: i32, shape: Cur
     });
     draw_cursor(x, y, shape, |px, py, c| canvas.set_pixel(px, py, c));
 }
-

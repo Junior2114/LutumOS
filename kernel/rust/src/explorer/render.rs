@@ -1,3 +1,5 @@
+//! Проводник: отрисовка списка файлов, предпросмотра и диалога.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::lutumfs::{EntryKind, ROOT_INODE};
 use alloc::string::String;
@@ -22,7 +24,14 @@ pub(super) fn push_u64(s: &mut String, mut n: u64) {
     }
 }
 
-pub(super) fn draw_text_clipped(canvas: &mut Canvas, x: i32, y: i32, max_w: i32, text: &str, color: Color) {
+pub(super) fn draw_text_clipped(
+    canvas: &mut Canvas,
+    x: i32,
+    y: i32,
+    max_w: i32,
+    text: &str,
+    color: Color,
+) {
     if max_w <= 8 {
         return;
     }
@@ -53,12 +62,7 @@ pub(super) fn toolbar_rects(area: Rect) -> (Rect, Rect, Rect, Rect, Rect, Rect, 
 pub(super) fn rename_dialog(area: Rect) -> Rect {
     let w = (area.w - 60).clamp(300, 430);
     let h = 166;
-    Rect::new(
-        area.x + (area.w - w) / 2,
-        area.y + (area.h - h) / 2,
-        w,
-        h,
-    )
+    Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h)
 }
 
 pub(super) fn rename_buttons(dialog: Rect) -> (Rect, Rect) {
@@ -110,7 +114,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
             r.x + 8,
             r.y + 4,
             label,
-            if enabled { COL_TEXT_MAIN } else { COL_TEXT_MUTED },
+            if enabled {
+                COL_TEXT_MAIN
+            } else {
+                COL_TEXT_MUTED
+            },
             1,
         );
     };
@@ -120,8 +128,20 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
     draw_btn(canvas, btn_new_dir, "+ Папка", COL_BTN_BG, true);
     draw_btn(canvas, btn_del, "Удалить", COL_BTN_RED, has_selection);
     draw_btn(canvas, btn_refresh, "Обновить", COL_BTN_BG, true);
-    draw_btn(canvas, btn_rename, "Переименовать", COL_BTN_BG, has_selection);
-    draw_btn(canvas, btn_editor, "Редактор", COL_BTN_BLUE, selection_is_file);
+    draw_btn(
+        canvas,
+        btn_rename,
+        "Переименовать",
+        COL_BTN_BG,
+        has_selection,
+    );
+    draw_btn(
+        canvas,
+        btn_editor,
+        "Редактор",
+        COL_BTN_BLUE,
+        selection_is_file,
+    );
 
     let addr_bar = Rect::new(area.x + 1, area.y + 34, area.w - 2, 26);
     canvas.fill_rect(addr_bar, Color::rgb(15, 20, 27));
@@ -130,7 +150,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         COL_BORDER,
     );
     let mut win_path = String::from("Диск C:");
-    let cur_p = if st.cwd_path.is_empty() { "/" } else { st.cwd_path.as_str() };
+    let cur_p = if st.cwd_path.is_empty() {
+        "/"
+    } else {
+        st.cwd_path.as_str()
+    };
     for ch in cur_p.chars() {
         win_path.push(if ch == '/' { '\\' } else { ch });
     }
@@ -189,7 +213,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         }
 
         if entry.kind == EntryKind::Dir {
-            canvas.fill_rounded_rect(Rect::new(row_rect.x + 6, row_rect.y + 4, 14, 11), 2, COL_YELLOW);
+            canvas.fill_rounded_rect(
+                Rect::new(row_rect.x + 6, row_rect.y + 4, 14, 11),
+                2,
+                COL_YELLOW,
+            );
             draw_text_clipped(
                 canvas,
                 row_rect.x + 26,
@@ -217,7 +245,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
                 row_rect.y + 2,
                 row_rect.w - size_w - 20,
                 &entry.name,
-                if is_selected { COL_TEXT_MAIN } else { COL_GREEN },
+                if is_selected {
+                    COL_TEXT_MAIN
+                } else {
+                    COL_GREEN
+                },
             );
             canvas.draw_text(
                 row_rect.x + row_rect.w - size_w - 6,
@@ -270,12 +302,24 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
             if text_y > max_text_y {
                 break;
             }
-            draw_text_clipped(canvas, right_panel.x + 10, text_y, line_w, line, COL_TEXT_MAIN);
+            draw_text_clipped(
+                canvas,
+                right_panel.x + 10,
+                text_y,
+                line_w,
+                line,
+                COL_TEXT_MAIN,
+            );
             text_y += 18;
         }
     }
 
-    let status_bar = Rect::new(area.x + 1, area.y + area.h - status_h, area.w - 2, status_h - 1);
+    let status_bar = Rect::new(
+        area.x + 1,
+        area.y + area.h - status_h,
+        area.w - 2,
+        status_h - 1,
+    );
     canvas.fill_rect(status_bar, COL_TOOLBAR_BG);
     canvas.fill_rect(
         Rect::new(status_bar.x, status_bar.y, status_bar.w, 1),

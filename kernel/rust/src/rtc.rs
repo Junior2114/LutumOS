@@ -1,3 +1,5 @@
+//! Часы реального времени CMOS RTC.
+
 use crate::io::{inb, outb};
 
 #[derive(Copy, Clone, Default)]

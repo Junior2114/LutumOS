@@ -1,3 +1,5 @@
+//! IDT, PIC, обработчики исключений, IRQ и системных вызовов.
+
 use crate::fatal;
 use crate::io::outb;
 use crate::sync::SyncCell;
@@ -40,10 +42,21 @@ struct IdtPtr {
 
 #[repr(C)]
 pub struct InterruptFrame {
-    pub r15: u64, pub r14: u64, pub r13: u64, pub r12: u64,
-    pub r11: u64, pub r10: u64, pub r9: u64,  pub r8: u64,
-    pub rdi: u64, pub rsi: u64, pub rbp: u64, pub rbx: u64,
-    pub rdx: u64, pub rcx: u64, pub rax: u64,
+    pub r15: u64,
+    pub r14: u64,
+    pub r13: u64,
+    pub r12: u64,
+    pub r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rbp: u64,
+    pub rbx: u64,
+    pub rdx: u64,
+    pub rcx: u64,
+    pub rax: u64,
     pub int_no: u64,
     pub err_code: u64,
     pub rip: u64,
@@ -59,19 +72,55 @@ static IDTP: SyncCell<IdtPtr> = SyncCell::new(IdtPtr { limit: 0, base: 0 });
 extern "C" {
     fn idt_flush(idtp_addr: u64);
 
-    fn isr0();  fn isr1();  fn isr2();  fn isr3();
-    fn isr4();  fn isr5();  fn isr6();  fn isr7();
-    fn isr8();  fn isr9();  fn isr10(); fn isr11();
-    fn isr12(); fn isr13(); fn isr14(); fn isr15();
-    fn isr16(); fn isr17(); fn isr18(); fn isr19();
-    fn isr20(); fn isr21(); fn isr22(); fn isr23();
-    fn isr24(); fn isr25(); fn isr26(); fn isr27();
-    fn isr28(); fn isr29(); fn isr30(); fn isr31();
+    fn isr0();
+    fn isr1();
+    fn isr2();
+    fn isr3();
+    fn isr4();
+    fn isr5();
+    fn isr6();
+    fn isr7();
+    fn isr8();
+    fn isr9();
+    fn isr10();
+    fn isr11();
+    fn isr12();
+    fn isr13();
+    fn isr14();
+    fn isr15();
+    fn isr16();
+    fn isr17();
+    fn isr18();
+    fn isr19();
+    fn isr20();
+    fn isr21();
+    fn isr22();
+    fn isr23();
+    fn isr24();
+    fn isr25();
+    fn isr26();
+    fn isr27();
+    fn isr28();
+    fn isr29();
+    fn isr30();
+    fn isr31();
 
-    fn irq0();  fn irq1();  fn irq2();  fn irq3();
-    fn irq4();  fn irq5();  fn irq6();  fn irq7();
-    fn irq8();  fn irq9();  fn irq10(); fn irq11();
-    fn irq12(); fn irq13(); fn irq14(); fn irq15();
+    fn irq0();
+    fn irq1();
+    fn irq2();
+    fn irq3();
+    fn irq4();
+    fn irq5();
+    fn irq6();
+    fn irq7();
+    fn irq8();
+    fn irq9();
+    fn irq10();
+    fn irq11();
+    fn irq12();
+    fn irq13();
+    fn irq14();
+    fn irq15();
 
     fn syscall_isr();
 }
@@ -172,18 +221,17 @@ pub fn init() {
         pic_remap();
 
         let isrs: [unsafe extern "C" fn(); 32] = [
-            isr0,  isr1,  isr2,  isr3,  isr4,  isr5,  isr6,  isr7,
-            isr8,  isr9,  isr10, isr11, isr12, isr13, isr14, isr15,
-            isr16, isr17, isr18, isr19, isr20, isr21, isr22, isr23,
-            isr24, isr25, isr26, isr27, isr28, isr29, isr30, isr31,
+            isr0, isr1, isr2, isr3, isr4, isr5, isr6, isr7, isr8, isr9, isr10, isr11, isr12, isr13,
+            isr14, isr15, isr16, isr17, isr18, isr19, isr20, isr21, isr22, isr23, isr24, isr25,
+            isr26, isr27, isr28, isr29, isr30, isr31,
         ];
         for (i, &handler) in isrs.iter().enumerate() {
             set_gate(i, handler, 0x8E);
         }
 
         let irqs: [unsafe extern "C" fn(); 16] = [
-            irq0,  irq1,  irq2,  irq3,  irq4,  irq5,  irq6,  irq7,
-            irq8,  irq9,  irq10, irq11, irq12, irq13, irq14, irq15,
+            irq0, irq1, irq2, irq3, irq4, irq5, irq6, irq7, irq8, irq9, irq10, irq11, irq12, irq13,
+            irq14, irq15,
         ];
         for (i, &handler) in irqs.iter().enumerate() {
             set_gate(32 + i, handler, 0x8E);

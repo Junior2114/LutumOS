@@ -1,3 +1,5 @@
+//! Виртуальная память: таблицы страниц, отображение и права доступа.
+
 use crate::pmm::{self, PAGE_SIZE};
 use crate::sync::IrqMutex;
 use core::arch::asm;
@@ -35,7 +37,10 @@ pub unsafe fn invlpg(virt_addr: u64) {
     asm!("invlpg [{}]", in(reg) virt_addr, options(nostack, preserves_flags));
 }
 
-unsafe fn get_or_create_table(parent: &mut PageTable, index: usize) -> Option<&'static mut PageTable> {
+unsafe fn get_or_create_table(
+    parent: &mut PageTable,
+    index: usize,
+) -> Option<&'static mut PageTable> {
     let entry = parent.entries[index];
     if (entry & PAGE_PRESENT) != 0 {
         // Если встретили огромную страницу 2 МБ (PS=1) — разбиваем её на 512 страниц по 4 КБ!

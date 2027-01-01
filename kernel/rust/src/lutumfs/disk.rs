@@ -1,3 +1,5 @@
+//! LutumFS: чтение/запись блоков, форматирование и монтирование.
+
 use crate::ata;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -7,12 +9,20 @@ use super::file::*;
 use super::path::*;
 use super::types::*;
 
-pub fn read_block(drive_idx: usize, block_idx: u32, buf: &mut [u8; BLOCK_SIZE]) -> Result<(), &'static str> {
+pub fn read_block(
+    drive_idx: usize,
+    block_idx: u32,
+    buf: &mut [u8; BLOCK_SIZE],
+) -> Result<(), &'static str> {
     let lba = (block_idx as u64) * (SECTORS_PER_BLOCK as u64);
     ata::read_sectors(drive_idx, lba, SECTORS_PER_BLOCK, buf)
 }
 
-pub fn write_block(drive_idx: usize, block_idx: u32, buf: &[u8; BLOCK_SIZE]) -> Result<(), &'static str> {
+pub fn write_block(
+    drive_idx: usize,
+    block_idx: u32,
+    buf: &[u8; BLOCK_SIZE],
+) -> Result<(), &'static str> {
     let lba = (block_idx as u64) * (SECTORS_PER_BLOCK as u64);
     ata::write_sectors(drive_idx, lba, SECTORS_PER_BLOCK, buf)
 }
@@ -70,7 +80,8 @@ pub fn load_inodes_from_disk(drive_idx: usize) -> Result<Vec<DiskInode>, &'stati
         read_block(drive_idx, INODE_TABLE_START_BLOCK + b, &mut blk)?;
         for slot in 0..per_block {
             let off = slot * INODE_SIZE;
-            let inode = unsafe { core::ptr::read_unaligned(blk.as_ptr().add(off) as *const DiskInode) };
+            let inode =
+                unsafe { core::ptr::read_unaligned(blk.as_ptr().add(off) as *const DiskInode) };
             inodes.push(inode);
         }
     }
@@ -78,7 +89,11 @@ pub fn load_inodes_from_disk(drive_idx: usize) -> Result<Vec<DiskInode>, &'stati
 }
 
 /// Обновляет inode в кэше памяти и записывает его блок на диск.
-pub fn save_inode_locked(st: &mut LutumFsState, inode_idx: usize, inode: &DiskInode) -> Result<(), &'static str> {
+pub fn save_inode_locked(
+    st: &mut LutumFsState,
+    inode_idx: usize,
+    inode: &DiskInode,
+) -> Result<(), &'static str> {
     let drive_idx = st.drive_idx;
     let per_block = BLOCK_SIZE / INODE_SIZE;
     let block_offset = (inode_idx / per_block) as u32;
@@ -111,7 +126,11 @@ pub fn alloc_data_block(bitmap: &mut [u8], total_blocks: u32) -> Option<u32> {
     None
 }
 
-pub fn format_locked(st: &mut LutumFsState, drive_idx: usize, total_blocks: u32) -> Result<(), &'static str> {
+pub fn format_locked(
+    st: &mut LutumFsState,
+    drive_idx: usize,
+    total_blocks: u32,
+) -> Result<(), &'static str> {
     let mut sb_blk = [0u8; BLOCK_SIZE];
     let mut sb = DiskSuperblock {
         magic: *MAGIC,
@@ -259,4 +278,3 @@ pub fn format() -> Result<(), &'static str> {
     populate_system_tree();
     Ok(())
 }
-

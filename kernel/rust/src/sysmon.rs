@@ -1,3 +1,5 @@
+//! Монитор ресурсов: память, процессор, хранилище и устройства PCI.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::heap::ALLOCATOR;
 use crate::keyboard::{self, Layout};
@@ -42,7 +44,10 @@ pub fn scroll_by(delta: i32) {
     let mut st = SYSMON.lock();
     let total = st.devices.as_ref().map(|d| d.len()).unwrap_or(0);
     if delta < 0 {
-        st.scroll_offset = st.scroll_offset.saturating_add((-delta) as usize).min(total.saturating_sub(1));
+        st.scroll_offset = st
+            .scroll_offset
+            .saturating_add((-delta) as usize)
+            .min(total.saturating_sub(1));
     } else {
         st.scroll_offset = st.scroll_offset.saturating_sub(delta as usize);
     }
@@ -121,12 +126,7 @@ fn draw_text_clipped(canvas: &mut Canvas, x: i32, y: i32, max_w: i32, text: &str
     }
 }
 
-fn draw_progress_bar_permille(
-    canvas: &mut Canvas,
-    rect: Rect,
-    permille: u64,
-    fill_color: Color,
-) {
+fn draw_progress_bar_permille(canvas: &mut Canvas, rect: Rect, permille: u64, fill_color: Color) {
     if rect.w <= 4 || rect.h <= 2 {
         return;
     }
@@ -138,15 +138,12 @@ fn draw_progress_bar_permille(
         0
     };
     if clamped_w > 0 {
-        canvas.fill_rounded_rect(
-            Rect::new(rect.x, rect.y, clamped_w, rect.h),
-            3,
-            fill_color,
-        );
+        canvas.fill_rounded_rect(Rect::new(rect.x, rect.y, clamped_w, rect.h), 3, fill_color);
     }
     canvas.draw_rect_outline(rect, 1, COL_CARD_BORDER);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_mem_card(
     canvas: &mut Canvas,
     card: Rect,
@@ -190,12 +187,33 @@ fn draw_mem_card(
     );
 
     let text_w = card.w - 24;
-    draw_text_clipped(canvas, card.x + 12, card.y + 44, text_w, row1, COL_TEXT_MAIN);
+    draw_text_clipped(
+        canvas,
+        card.x + 12,
+        card.y + 44,
+        text_w,
+        row1,
+        COL_TEXT_MAIN,
+    );
     if card.h >= 82 {
-        draw_text_clipped(canvas, card.x + 12, card.y + 62, text_w, row2, COL_TEXT_MUTED);
+        draw_text_clipped(
+            canvas,
+            card.x + 12,
+            card.y + 62,
+            text_w,
+            row2,
+            COL_TEXT_MUTED,
+        );
     }
     if card.h >= 100 {
-        draw_text_clipped(canvas, card.x + 12, card.y + 80, text_w, row3, COL_TEXT_MUTED);
+        draw_text_clipped(
+            canvas,
+            card.x + 12,
+            card.y + 80,
+            text_w,
+            row3,
+            COL_TEXT_MUTED,
+        );
     }
 }
 
@@ -216,7 +234,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
         st.last_tick = now_tick;
         st.smooth_pmm_permille = step_towards(st.smooth_pmm_permille, target_pmm, dt);
         st.smooth_heap_permille = step_towards(st.smooth_heap_permille, target_heap, dt);
-        (st.smooth_pmm_permille, st.smooth_heap_permille, st.scroll_offset)
+        (
+            st.smooth_pmm_permille,
+            st.smooth_heap_permille,
+            st.scroll_offset,
+        )
     };
 
     let inner = area.inset(12, 10);

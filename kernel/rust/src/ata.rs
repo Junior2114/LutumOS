@@ -1,3 +1,5 @@
+//! Драйвер ATA PIO: определение дисков, чтение и запись секторов (LBA28/LBA48).
+
 use crate::io::{inb, inw, outb, outw};
 use crate::sync::IrqMutex;
 use alloc::string::String;
@@ -244,7 +246,11 @@ unsafe fn issue_rw_command(
 
         outb(
             io_base + 7,
-            if write { ATA_CMD_WRITE_PIO_EXT } else { ATA_CMD_READ_PIO_EXT },
+            if write {
+                ATA_CMD_WRITE_PIO_EXT
+            } else {
+                ATA_CMD_READ_PIO_EXT
+            },
         );
     } else {
         if lba >= 0x0FFF_FFFF {
@@ -260,7 +266,11 @@ unsafe fn issue_rw_command(
 
         outb(
             io_base + 7,
-            if write { ATA_CMD_WRITE_PIO } else { ATA_CMD_READ_PIO },
+            if write {
+                ATA_CMD_WRITE_PIO
+            } else {
+                ATA_CMD_READ_PIO
+            },
         );
     }
 
@@ -343,7 +353,11 @@ unsafe fn write_sectors_raw(
 
     outb(
         io_base + 7,
-        if use_lba48 { ATA_CMD_CACHE_FLUSH_EXT } else { ATA_CMD_CACHE_FLUSH },
+        if use_lba48 {
+            ATA_CMD_CACHE_FLUSH_EXT
+        } else {
+            ATA_CMD_CACHE_FLUSH
+        },
     );
     poll_ready(io_base, false)?;
     Ok(())

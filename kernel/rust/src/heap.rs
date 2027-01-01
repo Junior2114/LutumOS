@@ -1,3 +1,5 @@
+//! Аллокатор кучи ядра (связный список свободных блоков).
+
 use crate::pmm::{self, PAGE_SIZE};
 use crate::sync::IrqMutex;
 use core::alloc::{GlobalAlloc, Layout};

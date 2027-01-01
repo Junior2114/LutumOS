@@ -1,5 +1,7 @@
-use core::sync::atomic::{AtomicU64, Ordering};
+//! Программируемый таймер PIT (100 Гц).
+
 use crate::io::outb;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const PIT_BASE_FREQ: u32 = 1_193_182;
 const PIT_CMD_PORT: u16 = 0x43;

@@ -1,3 +1,5 @@
+//! Графический вывод: Canvas, кадровый буфер, курсор и экран паники.
+
 use crate::font;
 use crate::sync::IrqMutex;
 use alloc::vec;
@@ -101,7 +103,7 @@ pub struct Canvas {
 }
 
 impl Canvas {
-        pub fn set_clip(&mut self, rect: Rect) {
+    pub fn set_clip(&mut self, rect: Rect) {
         self.clip = rect;
     }
 
@@ -145,10 +147,26 @@ impl Canvas {
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: Color) {
-        let x0 = rect.x.max(self.clip.x).max(0).min(self.clip.x + self.clip.w).min(self.width()) as usize;
-        let y0 = rect.y.max(self.clip.y).max(0).min(self.clip.y + self.clip.h).min(self.height()) as usize;
-        let x1 = (rect.x + rect.w).max(0).min(self.clip.x + self.clip.w).min(self.width()) as usize;
-        let y1 = (rect.y + rect.h).max(0).min(self.clip.y + self.clip.h).min(self.height()) as usize;
+        let x0 = rect
+            .x
+            .max(self.clip.x)
+            .max(0)
+            .min(self.clip.x + self.clip.w)
+            .min(self.width()) as usize;
+        let y0 = rect
+            .y
+            .max(self.clip.y)
+            .max(0)
+            .min(self.clip.y + self.clip.h)
+            .min(self.height()) as usize;
+        let x1 = (rect.x + rect.w)
+            .max(0)
+            .min(self.clip.x + self.clip.w)
+            .min(self.width()) as usize;
+        let y1 = (rect.y + rect.h)
+            .max(0)
+            .min(self.clip.y + self.clip.h)
+            .min(self.height()) as usize;
 
         if x0 >= x1 || y0 >= y1 {
             return;
@@ -162,10 +180,26 @@ impl Canvas {
 
     /// Полупрозрачный прямоугольник (для теней и подложек)
     pub fn fill_rect_alpha(&mut self, rect: Rect, color: Color, alpha: u8) {
-        let x0 = rect.x.max(self.clip.x).max(0).min(self.clip.x + self.clip.w).min(self.width()) as usize;
-        let y0 = rect.y.max(self.clip.y).max(0).min(self.clip.y + self.clip.h).min(self.height()) as usize;
-        let x1 = (rect.x + rect.w).max(0).min(self.clip.x + self.clip.w).min(self.width()) as usize;
-        let y1 = (rect.y + rect.h).max(0).min(self.clip.y + self.clip.h).min(self.height()) as usize;
+        let x0 = rect
+            .x
+            .max(self.clip.x)
+            .max(0)
+            .min(self.clip.x + self.clip.w)
+            .min(self.width()) as usize;
+        let y0 = rect
+            .y
+            .max(self.clip.y)
+            .max(0)
+            .min(self.clip.y + self.clip.h)
+            .min(self.height()) as usize;
+        let x1 = (rect.x + rect.w)
+            .max(0)
+            .min(self.clip.x + self.clip.w)
+            .min(self.width()) as usize;
+        let y1 = (rect.y + rect.h)
+            .max(0)
+            .min(self.clip.y + self.clip.h)
+            .min(self.height()) as usize;
 
         let stride = self.fb.width;
         for py in y0..y1 {
@@ -191,7 +225,10 @@ impl Canvas {
         // Центральная и боковые части
         self.fill_rect(Rect::new(rect.x + r, rect.y, rect.w - 2 * r, rect.h), color);
         self.fill_rect(Rect::new(rect.x, rect.y + r, r, rect.h - 2 * r), color);
-        self.fill_rect(Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2 * r), color);
+        self.fill_rect(
+            Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2 * r),
+            color,
+        );
 
         // Углы: сглаживание суперсэмплингом 4x4 (16 подточек на пиксель)
         let scale = 8i64;
@@ -246,7 +283,13 @@ impl Canvas {
     }
 
     /// Контур скруглённого прямоугольника
-    pub fn draw_rounded_rect_outline(&mut self, rect: Rect, radius: i32, thickness: i32, color: Color) {
+    pub fn draw_rounded_rect_outline(
+        &mut self,
+        rect: Rect,
+        radius: i32,
+        thickness: i32,
+        color: Color,
+    ) {
         self.draw_rounded_rect_outline_inner(rect, radius, thickness, color, 255);
     }
 
@@ -381,17 +424,23 @@ impl Canvas {
 
     /// Вертикальный линейный градиент
     pub fn draw_circle_outline(&mut self, cx: i32, cy: i32, radius: i32, color: Color, alpha: u8) {
-        if radius <= 0 { return; }
+        if radius <= 0 {
+            return;
+        }
         // Bresenham circle
         let mut x = radius;
         let mut y = 0i32;
         let mut err = 0i32;
         while x >= y {
             let pts = [
-                (cx + x, cy + y), (cx + y, cy + x),
-                (cx - y, cy + x), (cx - x, cy + y),
-                (cx - x, cy - y), (cx - y, cy - x),
-                (cx + y, cy - x), (cx + x, cy - y),
+                (cx + x, cy + y),
+                (cx + y, cy + x),
+                (cx - y, cy + x),
+                (cx - x, cy + y),
+                (cx - x, cy - y),
+                (cx - y, cy - x),
+                (cx + y, cy - x),
+                (cx + x, cy - y),
             ];
             for (px, py) in pts {
                 self.blend_pixel(px, py, color, alpha);
@@ -421,7 +470,7 @@ impl Canvas {
         let bitmap = font::glyph(ch);
         #[inline]
         fn bit_set(bm: &[u8; 16], r: i32, c: i32) -> bool {
-            if r < 0 || r >= 16 || c < 0 || c >= 8 {
+            if !(0..16).contains(&r) || !(0..8).contains(&c) {
                 return false;
             }
             // В глифах 8x16 старший бит (0x80) соответствует левому пикселю (col 0)
@@ -444,11 +493,10 @@ impl Canvas {
                     let down = bit_set(bitmap, r + 1, c);
                     let left = bit_set(bitmap, r, c - 1);
                     let right = bit_set(bitmap, r, c + 1);
-                    let diag_corners =
-                        (up && left && !bit_set(bitmap, r - 1, c - 1)) as u8 +
-                        (up && right && !bit_set(bitmap, r - 1, c + 1)) as u8 +
-                        (down && left && !bit_set(bitmap, r + 1, c - 1)) as u8 +
-                        (down && right && !bit_set(bitmap, r + 1, c + 1)) as u8;
+                    let diag_corners = (up && left && !bit_set(bitmap, r - 1, c - 1)) as u8
+                        + (up && right && !bit_set(bitmap, r - 1, c + 1)) as u8
+                        + (down && left && !bit_set(bitmap, r + 1, c - 1)) as u8
+                        + (down && right && !bit_set(bitmap, r + 1, c + 1)) as u8;
                     if diag_corners > 0 {
                         self.blend_pixel(px, py, color, 58 * diag_corners);
                     }
@@ -578,10 +626,7 @@ pub fn init() -> Option<(usize, usize)> {
             let w = dispi_read(1) as usize;
             let h = dispi_read(2) as usize;
             let b = dispi_read(3) as u8;
-            if (320..=4096).contains(&w)
-                && (200..=2160).contains(&h)
-                && (b == 24 || b == 32)
-            {
+            if (320..=4096).contains(&w) && (200..=2160).contains(&h) && (b == 24 || b == 32) {
                 (w, h, b)
             } else {
                 let vb_w = core::ptr::read_unaligned(base.add(18) as *const u16) as usize;
@@ -628,7 +673,11 @@ pub fn init() -> Option<(usize, usize)> {
             FB_BPP.store(bpp as u64, Ordering::Relaxed);
             let backbuffer = vec![0x000F766E; width * height];
             let clip = Rect::new(0, 0, width as i32, height as i32);
-            *CANVAS.lock() = Some(Canvas { fb, backbuffer, clip });
+            *CANVAS.lock() = Some(Canvas {
+                fb,
+                backbuffer,
+                clip,
+            });
             return Some((width, height));
         }
         None
@@ -720,7 +769,7 @@ pub fn panic_screen(text: &str) {
     let w = FB_WIDTH.load(Ordering::Relaxed) as usize;
     let h = FB_HEIGHT.load(Ordering::Relaxed) as usize;
     let pitch = FB_PITCH.load(Ordering::Relaxed) as usize;
-    let bpp = FB_BPP.load(Ordering::Relaxed) as u64;
+    let bpp = FB_BPP.load(Ordering::Relaxed);
     if addr == 0 || w == 0 || h == 0 || (bpp != 24 && bpp != 32) {
         return;
     }
@@ -762,8 +811,7 @@ pub fn panic_screen(text: &str) {
         }
         let bitmap = font::glyph(ch);
         unsafe {
-            for r in 0..16usize {
-                let bits = bitmap[r];
+            for (r, &bits) in bitmap.iter().enumerate() {
                 for c in 0..8usize {
                     if (bits & (0x80 >> c)) != 0 {
                         for sy in 0..scale {

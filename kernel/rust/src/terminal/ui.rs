@@ -1,3 +1,5 @@
+//! Терминал: ввод с клавиатуры, клики и отрисовка.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::keyboard::{self, KeyEvent, Layout};
 use crate::lutumfs::{self, ROOT_INODE};
@@ -25,7 +27,11 @@ pub fn init() {
         last_area: Rect::new(0, 0, 0, 0),
     };
     state.lines.push(TermLine::new());
-    push_text_unlocked(&mut state, "LutumOS 64-bit Graphical Terminal\n", COL_FG_CYAN);
+    push_text_unlocked(
+        &mut state,
+        "LutumOS 64-bit Graphical Terminal\n",
+        COL_FG_CYAN,
+    );
     push_text_unlocked(
         &mut state,
         "Alt+Shift: EN/RU | Up/Down: история команд | Колесо мыши: скролл\n\n",
@@ -80,7 +86,12 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
             return true;
         }
         for i in 0..THEMES.len() {
-            let row = Rect::new(panel.x + 12, panel.y + 30 + (i as i32) * 22, panel.w - 24, 18);
+            let row = Rect::new(
+                panel.x + 12,
+                panel.y + 30 + (i as i32) * 22,
+                panel.w - 24,
+                18,
+            );
             if row.contains(mx, my) {
                 let mut guard = TERM.lock();
                 if let Some(ref mut s) = *guard {
@@ -138,7 +149,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                 state.history_pos = Some(next_idx);
                 state.input = state.cmd_history[next_idx].clone();
                 state.scroll_offset = 0;
-            state.scroll_target = 0;
+                state.scroll_target = 0;
                 state.dirty = true;
                 return true;
             }
@@ -157,7 +168,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                         state.input.clear();
                     }
                     state.scroll_offset = 0;
-            state.scroll_target = 0;
+                    state.scroll_target = 0;
                     state.dirty = true;
                     return true;
                 }
@@ -203,7 +214,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                     state.input.clear();
                     state.history_pos = None;
                     state.scroll_offset = 0;
-            state.scroll_target = 0;
+                    state.scroll_target = 0;
                     line
                 } else {
                     return false;
@@ -228,7 +239,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                 if state.input.chars().count() < 120 {
                     state.input.push(ch);
                     state.scroll_offset = 0;
-            state.scroll_target = 0;
+                    state.scroll_target = 0;
                     state.dirty = true;
                     return true;
                 }
@@ -256,7 +267,10 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
 
     // Плавный скролл: подтягиваем текущее смещение к целевому.
     let visible_rows_tmp = (inner.h / 18).max(1) as usize;
-    let max_scroll_tmp = state.lines.len().saturating_sub(visible_rows_tmp.saturating_sub(1));
+    let max_scroll_tmp = state
+        .lines
+        .len()
+        .saturating_sub(visible_rows_tmp.saturating_sub(1));
     if state.scroll_target > max_scroll_tmp {
         state.scroll_target = max_scroll_tmp;
     }
@@ -320,19 +334,25 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         let mut drawn = 0usize;
 
         for ch in "LutumOS:".chars() {
-            if drawn >= max_cols { break; }
+            if drawn >= max_cols {
+                break;
+            }
             canvas.draw_char(input_x, cur_y, ch, theme.prompt, 1);
             input_x += glyph_w;
             drawn += 1;
         }
         for ch in cwd_path.chars() {
-            if drawn >= max_cols { break; }
+            if drawn >= max_cols {
+                break;
+            }
             canvas.draw_char(input_x, cur_y, ch, theme.accent, 1);
             input_x += glyph_w;
             drawn += 1;
         }
         for ch in "> ".chars() {
-            if drawn >= max_cols { break; }
+            if drawn >= max_cols {
+                break;
+            }
             canvas.draw_char(input_x, cur_y, ch, theme.prompt, 1);
             input_x += glyph_w;
             drawn += 1;
@@ -353,21 +373,35 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
 
     let max_scroll = total_history.saturating_sub(visible_rows.saturating_sub(1));
     if max_scroll > 0 {
-        let track = Rect::new(text_area.x + text_area.w - 10, text_area.y + 8, 6, text_area.h - 16);
+        let track = Rect::new(
+            text_area.x + text_area.w - 10,
+            text_area.y + 8,
+            6,
+            text_area.h - 16,
+        );
         canvas.fill_rounded_rect(track, 3, COL_SCROLL_TRACK);
         canvas.fill_rounded_rect_alpha(track, 3, Color::rgb(255, 255, 255), 8);
 
         let thumb_h = ((visible_rows * track.h as usize) / total_history.max(1)).max(20) as i32;
         let travel = (track.h - thumb_h).max(0);
-        let thumb_y = track.y + travel - ((state.scroll_offset as i32 * travel) / max_scroll as i32);
+        let thumb_y =
+            track.y + travel - ((state.scroll_offset as i32 * travel) / max_scroll as i32);
         let thumb = Rect::new(track.x, thumb_y, 6, thumb_h);
         canvas.fill_rounded_rect(thumb, 3, theme.accent);
         canvas.fill_glow(thumb.x + 3, thumb.y + thumb_h / 2, 8, theme.accent, 60);
     }
 
-    let status_bar = Rect::new(area.x + 1, area.y + area.h - status_h, area.w - 2, status_h - 1);
+    let status_bar = Rect::new(
+        area.x + 1,
+        area.y + area.h - status_h,
+        area.w - 2,
+        status_h - 1,
+    );
     canvas.fill_gradient_v(status_bar, Color::rgb(24, 34, 46), COL_STATUS_BAR);
-    canvas.fill_rect(Rect::new(status_bar.x, status_bar.y, status_bar.w, 1), theme.accent.blend_over(COL_STATUS_BAR, 80));
+    canvas.fill_rect(
+        Rect::new(status_bar.x, status_bar.y, status_bar.w, 1),
+        theme.accent.blend_over(COL_STATUS_BAR, 80),
+    );
     canvas.fill_rect(
         Rect::new(status_bar.x, status_bar.y, status_bar.w, 1),
         Color::rgb(38, 50, 65),
@@ -377,7 +411,13 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         Layout::En => "Раскладка: EN (Alt+Shift)",
         Layout::Ru => "Раскладка: RU (Alt+Shift)",
     };
-    canvas.draw_text(status_bar.x + 12, status_bar.y + 5, lang_label, theme.muted, 1);
+    canvas.draw_text(
+        status_bar.x + 12,
+        status_bar.y + 5,
+        lang_label,
+        theme.muted,
+        1,
+    );
     let theme_label = THEMES[state.theme.min(THEMES.len() - 1)].name;
     canvas.draw_text(
         status_bar.x + 12 + (lang_label.chars().count() as i32) * 8 + 12,
@@ -403,7 +443,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         settings_btn.x + 8,
         settings_btn.y + 2,
         "Параметры",
-        if state.settings_open { theme.bg } else { theme.fg },
+        if state.settings_open {
+            theme.bg
+        } else {
+            theme.fg
+        },
         1,
     );
 
@@ -421,7 +465,12 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         canvas.draw_rounded_rect_outline(panel, 8, 1, theme.accent);
         canvas.draw_text(panel.x + 12, panel.y + 10, "Тема терминала", theme.fg, 1);
         for (i, th) in THEMES.iter().enumerate() {
-            let row = Rect::new(panel.x + 12, panel.y + 30 + (i as i32) * 22, panel.w - 24, 18);
+            let row = Rect::new(
+                panel.x + 12,
+                panel.y + 30 + (i as i32) * 22,
+                panel.w - 24,
+                18,
+            );
             let row_hover = row.contains(mx, my);
             let row_bg = if i == state.theme {
                 theme.accent
@@ -441,7 +490,13 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         }
         let close_btn = Rect::new(panel.x + panel.w - 74, panel.y + panel.h - 22, 62, 16);
         canvas.fill_rounded_rect(close_btn, 4, Color::rgb(70, 34, 34));
-        canvas.draw_text(close_btn.x + 8, close_btn.y + 1, "Закрыть", Color::rgb(255, 200, 200), 1);
+        canvas.draw_text(
+            close_btn.x + 8,
+            close_btn.y + 1,
+            "Закрыть",
+            Color::rgb(255, 200, 200),
+            1,
+        );
     }
 
     if state.scroll_offset > 0 && status_bar.w > 340 {

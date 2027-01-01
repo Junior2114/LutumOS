@@ -1,3 +1,5 @@
+//! Блокнот: отрисовка панели, текста и выбора файла.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::lutumfs::{self, EntryKind};
 use alloc::string::String;
@@ -5,7 +7,14 @@ use alloc::string::String;
 use super::state::*;
 use super::text::*;
 
-pub(super) fn draw_text_clipped(canvas: &mut Canvas, x: i32, y: i32, max_w: i32, text: &str, color: Color) {
+pub(super) fn draw_text_clipped(
+    canvas: &mut Canvas,
+    x: i32,
+    y: i32,
+    max_w: i32,
+    text: &str,
+    color: Color,
+) {
     if max_w <= 8 {
         return;
     }
@@ -31,12 +40,7 @@ pub(super) fn toolbar_rects(area: Rect) -> (Rect, Rect, Rect, Rect) {
 pub(super) fn picker_panel(area: Rect) -> Rect {
     let w = (area.w - 80).clamp(300, 520);
     let h = (area.h - 90).clamp(200, 420);
-    Rect::new(
-        area.x + (area.w - w) / 2,
-        area.y + (area.h - h) / 2,
-        w,
-        h,
-    )
+    Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h)
 }
 
 pub(super) fn picker_buttons(panel: Rect) -> (Rect, Rect) {
@@ -94,7 +98,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
             r.x + 8,
             r.y + 4,
             label,
-            if enabled { COL_TEXT_MAIN } else { COL_TEXT_MUTED },
+            if enabled {
+                COL_TEXT_MAIN
+            } else {
+                COL_TEXT_MUTED
+            },
             1,
         );
     };
@@ -146,7 +154,13 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
     let (cursor_line, cursor_col) = line_col(&st.text, st.cursor);
 
     canvas.set_clip(Rect::new(inner.x, inner.y, inner.w, inner.h));
-    for (row, (li, line)) in st.text.split('\n').enumerate().skip(st.scroll_line).enumerate() {
+    for (row, (li, line)) in st
+        .text
+        .split('\n')
+        .enumerate()
+        .skip(st.scroll_line)
+        .enumerate()
+    {
         if row >= visible_rows {
             break;
         }
@@ -156,7 +170,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
             if drawn >= max_cols {
                 break;
             }
-            let color = if ch == '\t' { COL_TEXT_MUTED } else { COL_TEXT_MAIN };
+            let color = if ch == '\t' {
+                COL_TEXT_MUTED
+            } else {
+                COL_TEXT_MAIN
+            };
             canvas.draw_char(x, y, ch, color, 1);
             x += GLYPH_W;
         }
@@ -168,7 +186,12 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
     canvas.set_clip(area.inset(1, 1));
 
     if max_scroll > 0 {
-        let track = Rect::new(text_area.x + text_area.w - 8, text_area.y + 6, 4, text_area.h - 12);
+        let track = Rect::new(
+            text_area.x + text_area.w - 8,
+            text_area.y + 6,
+            4,
+            text_area.h - 12,
+        );
         canvas.fill_rounded_rect(track, 2, Color::rgb(24, 32, 42));
         let thumb_h = ((visible_rows * track.h as usize) / total_lines.max(1)).max(18) as i32;
         let travel = (track.h - thumb_h).max(0);
@@ -176,7 +199,12 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         canvas.fill_rounded_rect(Rect::new(track.x, thumb_y, 4, thumb_h), 2, COL_CYAN);
     }
 
-    let status_bar = Rect::new(area.x + 1, area.y + area.h - status_h, area.w - 2, status_h - 1);
+    let status_bar = Rect::new(
+        area.x + 1,
+        area.y + area.h - status_h,
+        area.w - 2,
+        status_h - 1,
+    );
     canvas.fill_rect(status_bar, COL_TOOLBAR_BG);
     canvas.fill_rect(
         Rect::new(status_bar.x, status_bar.y, status_bar.w, 1),
@@ -186,7 +214,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
     let mut status_line = String::new();
     if st.status_msg.is_empty() {
         status_line.push_str(&path_label);
-        status_line.push_str(if st.modified { " | Изменено" } else { " | Сохранено" });
+        status_line.push_str(if st.modified {
+            " | Изменено"
+        } else {
+            " | Сохранено"
+        });
     } else {
         status_line.push_str(&st.status_msg);
     }
@@ -208,7 +240,11 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
         status_bar.y + 5,
         status_bar.w - right_w - 28,
         &status_line,
-        if st.modified { COL_YELLOW } else { COL_TEXT_MUTED },
+        if st.modified {
+            COL_YELLOW
+        } else {
+            COL_TEXT_MUTED
+        },
     );
     draw_text_clipped(
         canvas,
@@ -300,7 +336,13 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bo
                     &entry.name,
                     COL_TEXT_MAIN,
                 );
-                canvas.draw_text(row_rect.x + row_rect.w - 46, row_rect.y + 2, "<DIR>", COL_YELLOW, 1);
+                canvas.draw_text(
+                    row_rect.x + row_rect.w - 46,
+                    row_rect.y + 2,
+                    "<DIR>",
+                    COL_YELLOW,
+                    1,
+                );
             } else {
                 let mut size_str = String::new();
                 push_u64(&mut size_str, entry.size as u64);

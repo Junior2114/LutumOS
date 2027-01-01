@@ -1,3 +1,5 @@
+//! Блокнот: работа с текстом и курсором.
+
 use super::state::*;
 use alloc::string::String;
 

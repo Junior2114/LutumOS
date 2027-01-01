@@ -1,3 +1,5 @@
+//! Обработка мыши над окнами: перетаскивание, размер, кнопки.
+
 use crate::graphics::Rect;
 
 use super::state::*;
@@ -41,6 +43,7 @@ fn apply_resize(win: &mut AppWindow, mx: i32, my: i32, screen_w: i32, taskbar_y:
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn process_window_mouse(
     win: &mut AppWindow,
     is_files_app: bool,

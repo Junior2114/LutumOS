@@ -1,3 +1,5 @@
+//! Виджеты рабочего стола: фон, системная карточка, анимация окон.
+
 use crate::graphics::{Canvas, Color, Rect};
 use crate::keyboard::Layout;
 use crate::pmm;
@@ -64,16 +66,9 @@ pub(super) fn draw_ambient(canvas: &mut Canvas, area: Rect, ticks: u64) {
         let max_a = (10 + (tri * 12 / 60)) as u8;
         let radius = 14 + (i as i32 % 4) * 5;
         canvas.fill_glow(x, y, radius, Color::rgb(170, 255, 240), max_a);
-        canvas.fill_glow(
-            x,
-            y,
-            radius / 4 + 2,
-            Color::rgb(255, 255, 255),
-            max_a + 34,
-        );
+        canvas.fill_glow(x, y, radius / 4 + 2, Color::rgb(255, 255, 255), max_a + 34);
     }
 }
-
 
 pub(super) fn draw_subtle_grid(canvas: &mut Canvas, area: Rect) {
     let dot_color = Color::rgb(255, 255, 255);
@@ -89,7 +84,6 @@ pub(super) fn draw_subtle_grid(canvas: &mut Canvas, area: Rect) {
     }
 }
 
-
 pub(super) fn draw_system_widget(canvas: &mut Canvas, card: Rect, layout: Layout, ticks: u64) {
     canvas.fill_rounded_rect_alpha(card, 10, Color::rgb(12, 22, 30), 115);
     canvas.draw_rounded_rect_outline(card, 10, 1, Color::rgb(64, 145, 140));
@@ -98,9 +92,21 @@ pub(super) fn draw_system_widget(canvas: &mut Canvas, card: Rect, layout: Layout
     let tri = if phase < 60 { phase } else { 120 - phase };
     let pulse_alpha = (90 + (tri * 165) / 60) as u8;
     let dot_col = COL_ACCENT_TEAL.blend_over(Color::rgb(16, 48, 42), pulse_alpha);
-    canvas.fill_glow(card.x + 16, card.y + 17, 11, dot_col, (pulse_alpha / 2).max(24));
+    canvas.fill_glow(
+        card.x + 16,
+        card.y + 17,
+        11,
+        dot_col,
+        (pulse_alpha / 2).max(24),
+    );
     canvas.fill_rounded_rect(Rect::new(card.x + 12, card.y + 13, 8, 8), 4, dot_col);
-    canvas.draw_text(card.x + 26, card.y + 9, "LutumOS x86-64", COL_TEXT_PRIMARY, 1);
+    canvas.draw_text(
+        card.x + 26,
+        card.y + 9,
+        "LutumOS x86-64",
+        COL_TEXT_PRIMARY,
+        1,
+    );
 
     let (total_kb, used_kb, _) = pmm::stats_kb();
     let mut mem_str = alloc::string::String::from("RAM: ");
@@ -123,9 +129,14 @@ pub(super) fn draw_system_widget(canvas: &mut Canvas, card: Rect, layout: Layout
         Layout::En => "Язык: EN (Alt+Shift)",
         Layout::Ru => "Язык: RU (Alt+Shift)",
     };
-    canvas.draw_text(card.x + 12, card.y + 66, lang_hint, Color::rgb(180, 220, 215), 1);
+    canvas.draw_text(
+        card.x + 12,
+        card.y + 66,
+        lang_hint,
+        Color::rgb(180, 220, 215),
+        1,
+    );
 }
-
 
 pub(super) fn push_num(s: &mut alloc::string::String, mut n: u64) {
     if n == 0 {
@@ -144,5 +155,3 @@ pub(super) fn push_num(s: &mut alloc::string::String, mut n: u64) {
         s.push(buf[i] as char);
     }
 }
-
-

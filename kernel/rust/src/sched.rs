@@ -156,7 +156,13 @@ fn irq_restore(flags: u64) {
     }
 }
 
-fn build_task(entry: fn(), id: u64, name: &'static str, priority: Priority, state: TaskState) -> Task {
+fn build_task(
+    entry: fn(),
+    id: u64,
+    name: &'static str,
+    priority: Priority,
+    state: TaskState,
+) -> Task {
     let mut stack = alloc::vec![0u8; STACK_SIZE];
     let top = (stack.as_mut_ptr() as usize + STACK_SIZE) & !0xF;
     let mut sp = top;
@@ -234,15 +240,18 @@ fn pick_next(s: &Scheduler) -> Option<usize> {
         let Some(task) = s.tasks[i].as_ref() else {
             continue;
         };
-        let eligible = task.state == TaskState::Ready
-            || (i == s.current && task.state == TaskState::Running);
+        let eligible =
+            task.state == TaskState::Ready || (i == s.current && task.state == TaskState::Running);
         if !eligible {
             continue;
         }
         match best {
             None => best = Some(i),
             Some(b) => {
-                let best_prio = s.tasks[b].as_ref().map(|t| t.priority).unwrap_or(Priority::Idle);
+                let best_prio = s.tasks[b]
+                    .as_ref()
+                    .map(|t| t.priority)
+                    .unwrap_or(Priority::Idle);
                 if task.priority > best_prio {
                     best = Some(i);
                 }
@@ -266,12 +275,10 @@ fn switch_locked(s: &mut Scheduler) -> Option<(*mut u64, u64)> {
             t.state = TaskState::Ready;
         }
     }
-    let next_slice = match s.tasks[next].as_mut() {
-        Some(t) => {
-            t.state = TaskState::Running;
-            t.priority.slice()
-        }
-        None => return None,
+    let next_slice = {
+        let t = s.tasks[next].as_mut()?;
+        t.state = TaskState::Running;
+        t.priority.slice()
     };
 
     let old_rsp_ptr = s.tasks[cur].as_ref()?.rsp.as_ptr();
@@ -381,7 +388,8 @@ pub fn kill(id: u64) -> bool {
         let mut found = false;
         let mut is_current = false;
         for i in 0..MAX_TASKS {
-            let matches = matches!(s.tasks[i].as_ref(), Some(t) if t.id == id && t.state != TaskState::Dead);
+            let matches =
+                matches!(s.tasks[i].as_ref(), Some(t) if t.id == id && t.state != TaskState::Dead);
             if matches {
                 if let Some(t) = s.tasks[i].as_mut() {
                     t.state = TaskState::Dead;

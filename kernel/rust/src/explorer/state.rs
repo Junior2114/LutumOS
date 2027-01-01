@@ -1,3 +1,5 @@
+//! Проводник: состояние, обновление списка и переименование.
+
 use crate::graphics::{Color, Rect};
 use crate::lutumfs::{self, EntryKind, FileEntry, ROOT_INODE};
 use crate::sync::IrqMutex;

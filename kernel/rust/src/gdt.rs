@@ -1,3 +1,5 @@
+//! GDT, TSS и стек ring 0.
+
 use crate::sync::SyncCell;
 use core::arch::asm;
 
@@ -110,7 +112,8 @@ struct GdtPtr {
 struct AlignedStack([u8; IST_STACK_SIZE]);
 
 static TSS: SyncCell<TaskStateSegment> = SyncCell::new(TaskStateSegment::new());
-static DOUBLE_FAULT_STACK: SyncCell<AlignedStack> = SyncCell::new(AlignedStack([0; IST_STACK_SIZE]));
+static DOUBLE_FAULT_STACK: SyncCell<AlignedStack> =
+    SyncCell::new(AlignedStack([0; IST_STACK_SIZE]));
 
 #[repr(align(16))]
 #[allow(dead_code)]

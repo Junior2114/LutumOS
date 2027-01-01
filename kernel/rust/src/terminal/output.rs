@@ -1,3 +1,5 @@
+//! Терминал: вывод текста и чисел.
+
 use crate::graphics::Color;
 use alloc::string::String;
 
@@ -127,7 +129,7 @@ pub fn clear() {
         state.lines.clear();
         state.lines.push(TermLine::new());
         state.scroll_offset = 0;
-            state.scroll_target = 0;
+        state.scroll_target = 0;
         state.dirty = true;
     }
 }

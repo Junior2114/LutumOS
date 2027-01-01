@@ -1,3 +1,5 @@
+//! Драйвер NVMe (PCIe): очереди команд и чтение секторов через DMA.
+
 use crate::sync::IrqMutex;
 use crate::{pci, pmm, vmm};
 use alloc::string::String;
@@ -5,12 +7,12 @@ use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
 
 // Смещения регистров контроллера NVMe в BAR0 (MMIO)
-const NVME_REG_CAP: usize = 0x00;  // Controller Capabilities (64-bit)
-const NVME_REG_CC: usize = 0x14;   // Controller Configuration (32-bit)
+const NVME_REG_CAP: usize = 0x00; // Controller Capabilities (64-bit)
+const NVME_REG_CC: usize = 0x14; // Controller Configuration (32-bit)
 const NVME_REG_CSTS: usize = 0x1C; // Controller Status (32-bit)
-const NVME_REG_AQA: usize = 0x24;  // Admin Queue Attributes (32-bit)
-const NVME_REG_ASQ: usize = 0x28;  // Admin Submission Queue Base Address (64-bit)
-const NVME_REG_ACQ: usize = 0x30;  // Admin Completion Queue Base Address (64-bit)
+const NVME_REG_AQA: usize = 0x24; // Admin Queue Attributes (32-bit)
+const NVME_REG_ASQ: usize = 0x28; // Admin Submission Queue Base Address (64-bit)
+const NVME_REG_ACQ: usize = 0x30; // Admin Completion Queue Base Address (64-bit)
 
 const QUEUE_DEPTH: usize = 16;
 
@@ -354,7 +356,7 @@ pub fn init() {
             cdw0: 0x05,
             prp1: io_cq_phys,
             cdw10: (((QUEUE_DEPTH - 1) as u32) << 16) | 1, // QSIZE | QID=1
-            cdw11: 1, // Physically Contiguous (PC = 1)
+            cdw11: 1,                                      // Physically Contiguous (PC = 1)
             ..NvmeSubmissionEntry::default()
         };
         if ctrl.submit_admin(create_cq).is_err() {

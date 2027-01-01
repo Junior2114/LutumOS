@@ -1,12 +1,12 @@
+//! Состояние рабочего стола: константы, окна, иконки и расположение.
+
 use crate::graphics::{Color, Rect};
 use crate::keyboard::Layout;
 use crate::sync::SpinMutex;
 
-
 pub(super) const COL_BG_TOP: Color = Color::rgb(6, 18, 40);
 pub(super) const COL_BG_MID: Color = Color::rgb(12, 52, 96);
 pub(super) const COL_BG_BOTTOM: Color = Color::rgb(18, 110, 150);
-
 
 pub(super) const COL_BTN_IDLE: Color = Color::rgb(31, 43, 56);
 pub(super) const COL_BTN_HOVER: Color = Color::rgb(45, 62, 80);
@@ -257,7 +257,10 @@ impl AppWindow {
         if !outer.contains(mx, my) {
             return ResizeEdge::None;
         }
-        if self.close_btn().contains(mx, my) || self.min_btn().contains(mx, my) || self.max_btn().contains(mx, my) {
+        if self.close_btn().contains(mx, my)
+            || self.min_btn().contains(mx, my)
+            || self.max_btn().contains(mx, my)
+        {
             return ResizeEdge::None;
         }
         if self.maximized {
@@ -364,12 +367,22 @@ pub(super) static DESKTOP: SpinMutex<DesktopState> = SpinMutex::new(DesktopState
     last_rendered_sec: u64::MAX,
     last_blink_phase: false,
     last_layout: Layout::En,
-    z_order: [AppId::Editor, AppId::Resources, AppId::Files, AppId::Terminal],
+    z_order: [
+        AppId::Editor,
+        AppId::Resources,
+        AppId::Files,
+        AppId::Terminal,
+    ],
     active_app: None,
     task_hover: [0; 4],
     lang_hover: 0,
     layout_save_pending: false,
-    ripples: [Ripple { x: 0, y: 0, age: 0, active: false }; 8],
+    ripples: [Ripple {
+        x: 0,
+        y: 0,
+        age: 0,
+        active: false,
+    }; 8],
     task_indicator_x: 0,
     task_indicator_target: 0,
     task_indicator_ready: false,
@@ -436,12 +449,7 @@ pub(super) static DESKTOP: SpinMutex<DesktopState> = SpinMutex::new(DesktopState
             app: AppId::Editor,
             grid_col: 0,
             grid_row: 3,
-            bounds: Rect::new(
-                GRID_START_X,
-                GRID_START_Y + GRID_CELL_H * 3,
-                ICON_W,
-                ICON_H,
-            ),
+            bounds: Rect::new(GRID_START_X, GRID_START_Y + GRID_CELL_H * 3, ICON_W, ICON_H),
             hover_alpha: 0,
             selected: false,
             pressing: false,
@@ -626,4 +634,3 @@ impl StaticLayout {
         }
     }
 }
-

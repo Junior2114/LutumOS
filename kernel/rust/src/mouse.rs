@@ -1,3 +1,5 @@
+//! Драйвер PS/2 мыши с колесом прокрутки.
+
 use crate::io::{inb, outb};
 use crate::sync::IrqMutex;
 

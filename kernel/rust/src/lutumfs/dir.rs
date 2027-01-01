@@ -1,3 +1,5 @@
+//! LutumFS: операции с папками, fsck и статистика.
+
 use alloc::vec::Vec;
 
 use crate::timer;
@@ -220,8 +222,16 @@ pub fn stats() -> Result<FsStats, &'static str> {
         }
     }
 
-    let file_count = st.inodes.iter().filter(|i| i.kind == EntryKind::File as u8).count();
-    let dir_count = st.inodes.iter().filter(|i| i.kind == EntryKind::Dir as u8).count();
+    let file_count = st
+        .inodes
+        .iter()
+        .filter(|i| i.kind == EntryKind::File as u8)
+        .count();
+    let dir_count = st
+        .inodes
+        .iter()
+        .filter(|i| i.kind == EntryKind::Dir as u8)
+        .count();
     let total_kb = (st.total_blocks as u64) * (BLOCK_SIZE as u64 / 1024);
     let used_kb = used_blocks * (BLOCK_SIZE as u64 / 1024);
     let free_kb = total_kb.saturating_sub(used_kb);

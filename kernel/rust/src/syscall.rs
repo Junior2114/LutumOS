@@ -138,7 +138,6 @@ fn sys_read_file(path_ptr: u64, path_len: u64, buf_ptr: u64, buf_len: u64) -> u6
     copy_len as u64
 }
 
-
 /// getchar() — прочитать один символ из буфера клавиатуры.
 /// Возвращает код символа (u64) или E_AGAIN, если очередь пуста.
 fn sys_getchar() -> u64 {

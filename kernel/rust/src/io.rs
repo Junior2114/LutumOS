@@ -1,3 +1,5 @@
+//! Порты ввода-вывода x86 (in/out).
+
 use core::arch::asm;
 
 /// # Safety

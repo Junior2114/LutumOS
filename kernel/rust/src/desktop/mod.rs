@@ -13,6 +13,5 @@ mod state;
 mod widgets;
 mod window;
 
-
 pub use layout::{init, is_editor_input_active, is_explorer_input_active, is_terminal_open};
 pub use render::render;

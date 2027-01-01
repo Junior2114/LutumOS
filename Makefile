@@ -86,7 +86,20 @@ clean:
 	cd user && $(CARGO) clean
 	rm -rf user/build
 
-.PHONY: all run debug clean run-real-disk
+fmt:
+	cd kernel/rust && $(CARGO) fmt --all
+	cd user && $(CARGO) fmt --all
+
+fmt-check:
+	cd kernel/rust && $(CARGO) fmt --all -- --check
+	cd user && $(CARGO) fmt --all -- --check
+
+lint:
+	cd kernel/rust && $(CARGO) clippy --release --target x86_64-unknown-none -- -D warnings
+
+check: fmt-check lint
+
+.PHONY: all run debug clean run-real-disk fmt fmt-check lint check
 
 # Реальный диск подключается только по явному пути и только для чтения.
 # Пример: make run-real-disk DEV=/dev/nvme0n1

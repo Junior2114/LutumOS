@@ -1,3 +1,5 @@
+//! Перечисление и конфигурация устройств PCI.
+
 use crate::io::{inl, outl};
 use alloc::vec::Vec;
 
@@ -153,7 +155,6 @@ pub fn read_u32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
 pub fn write_u32(bus: u8, slot: u8, func: u8, offset: u8, val: u32) {
     config_write_u32(bus, slot, func, offset, val);
 }
-
 
 pub fn enable_bus_master_and_mem(bus: u8, slot: u8, func: u8) {
     let cmd_status = read_u32(bus, slot, func, 0x04);

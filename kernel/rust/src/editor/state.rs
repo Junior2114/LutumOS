@@ -1,3 +1,5 @@
+//! Блокнот: состояние, открытие и сохранение файлов.
+
 use crate::graphics::{Color, Rect};
 use crate::lutumfs::{self, FileEntry, ROOT_INODE};
 use crate::sync::IrqMutex;
@@ -169,4 +171,3 @@ pub(super) fn save_locked(st: &mut EditorState) {
     }
     st.dirty = true;
 }
-

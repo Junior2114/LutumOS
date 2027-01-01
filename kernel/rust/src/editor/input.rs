@@ -1,3 +1,5 @@
+//! Блокнот: обработка клавиш, прокрутки и кликов.
+
 use crate::graphics::Rect;
 use crate::keyboard::KeyEvent;
 use crate::lutumfs::{self, EntryKind, ROOT_INODE};

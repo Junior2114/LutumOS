@@ -1,3 +1,5 @@
+//! Терминал: разбор и выполнение команд.
+
 use crate::heap::ALLOCATOR;
 use crate::io::{inb, outb};
 use crate::lutumfs::{self, EntryKind, ROOT_INODE};
@@ -50,10 +52,14 @@ pub(super) fn execute_command(line: &str) {
                 s.push(' ');
                 push_u64(&mut s, t.hour as u64);
                 s.push(':');
-                if t.minute < 10 { s.push('0'); }
+                if t.minute < 10 {
+                    s.push('0');
+                }
                 push_u64(&mut s, t.minute as u64);
                 s.push(':');
-                if t.second < 10 { s.push('0'); }
+                if t.second < 10 {
+                    s.push('0');
+                }
                 push_u64(&mut s, t.second as u64);
                 println_colored(&s, COL_FG_CYAN);
             } else {
@@ -116,7 +122,10 @@ pub(super) fn execute_command(line: &str) {
         }
         "test" => run_self_tests(),
         "ring3" | "user" => {
-            println_colored("[ring3] Запуск пользовательской программы (ring 3)...", COL_FG_CYAN);
+            println_colored(
+                "[ring3] Запуск пользовательской программы (ring 3)...",
+                COL_FG_CYAN,
+            );
             let code = crate::user::run_demo();
             if code == 0 {
                 println_colored("[ring3] Программа завершилась с кодом 0.", COL_FG_GREEN);
@@ -159,7 +168,10 @@ pub(super) fn execute_command(line: &str) {
         }
         "clear" => clear(),
         "ps" | "tasks" => {
-            println_colored("Планировщик: вытесняющий round-robin с приоритетами", COL_FG_CYAN);
+            println_colored(
+                "Планировщик: вытесняющий round-robin с приоритетами",
+                COL_FG_CYAN,
+            );
             for t in crate::sched::snapshot() {
                 print("  id=");
                 print_u64(t.id);
@@ -181,23 +193,21 @@ pub(super) fn execute_command(line: &str) {
             print_u64(crate::sched::switches());
             println("");
         }
-        "kill" => {
-            match args.get(1).and_then(|s| s.parse::<u64>().ok()) {
-                Some(0) => println_colored("Задачу ядра (id 0) завершить нельзя", COL_FG_RED),
-                Some(id) => {
-                    if crate::sched::kill(id) {
-                        print_colored("Задача завершена: id=", COL_FG_GREEN);
-                        print_u64(id);
-                        println("");
-                    } else {
-                        print_colored("Задача не найдена: id=", COL_FG_RED);
-                        print_u64(id);
-                        println("");
-                    }
+        "kill" => match args.get(1).and_then(|s| s.parse::<u64>().ok()) {
+            Some(0) => println_colored("Задачу ядра (id 0) завершить нельзя", COL_FG_RED),
+            Some(id) => {
+                if crate::sched::kill(id) {
+                    print_colored("Задача завершена: id=", COL_FG_GREEN);
+                    print_u64(id);
+                    println("");
+                } else {
+                    print_colored("Задача не найдена: id=", COL_FG_RED);
+                    print_u64(id);
+                    println("");
                 }
-                None => println_colored("Использование: kill <id>", COL_FG_MUTED),
             }
-        }
+            None => println_colored("Использование: kill <id>", COL_FG_MUTED),
+        },
         "uptime" => {
             print("Время работы (Uptime): ");
             print_u64(timer::get_seconds());
@@ -208,18 +218,33 @@ pub(super) fn execute_command(line: &str) {
         "mem" => {
             let (total_kb, used_kb, free_kb) = pmm::stats_kb();
             println_colored("Физическая память (Bitmap PMM):", COL_FG_CYAN);
-            print("  Всего:     "); print_u64(total_kb); println(" KB");
-            print("  Занято:    "); print_u64(used_kb);  println(" KB");
-            print("  Свободно:  "); print_u64(free_kb);  println(" KB");
+            print("  Всего:     ");
+            print_u64(total_kb);
+            println(" KB");
+            print("  Занято:    ");
+            print_u64(used_kb);
+            println(" KB");
+            print("  Свободно:  ");
+            print_u64(free_kb);
+            println(" KB");
 
             let (heap_total, heap_used, heap_free) = ALLOCATOR.stats_bytes();
             println_colored("Куча ядра (#[global_allocator]):", COL_FG_CYAN);
-            print("  Всего:     "); print_u64(heap_total as u64); println(" B");
-            print("  Занято:    "); print_u64(heap_used as u64);  println(" B");
-            print("  Свободно:  "); print_u64(heap_free as u64);  println(" B");
+            print("  Всего:     ");
+            print_u64(heap_total as u64);
+            println(" B");
+            print("  Занято:    ");
+            print_u64(heap_used as u64);
+            println(" B");
+            print("  Свободно:  ");
+            print_u64(heap_free as u64);
+            println(" B");
         }
         "about" => {
-            println_colored("LutumOS v2.0 (x86-64 Long Mode | LutumFS v2 + Explorer)", COL_FG_CYAN);
+            println_colored(
+                "LutumOS v2.0 (x86-64 Long Mode | LutumFS v2 + Explorer)",
+                COL_FG_CYAN,
+            );
             println("E820 PMM | 4-Level VMM | ATA LBA48 | PCIe NVMe | LutumFS v2");
         }
         "reboot" => {
@@ -238,7 +263,10 @@ pub(super) fn execute_command(line: &str) {
 }
 
 fn get_cwd() -> u16 {
-    TERM.lock().as_ref().map(|s| s.cwd_inode).unwrap_or(ROOT_INODE)
+    TERM.lock()
+        .as_ref()
+        .map(|s| s.cwd_inode)
+        .unwrap_or(ROOT_INODE)
 }
 
 fn cmd_fs_pwd() {
@@ -431,13 +459,26 @@ fn cmd_fs_df() {
     match lutumfs::stats() {
         Ok(st) => {
             println_colored("Файловая система LutumFS v3.0:", COL_FG_CYAN);
-            print("  Диск:      Disk #"); print_u64(st.drive_idx as u64); println("");
-            print("  Всего:     "); print_u64(st.total_kb); println(" KB");
-            print("  Занято:    "); print_u64(st.used_kb); println(" KB");
-            print("  Свободно:  "); print_u64(st.free_kb); println(" KB");
-            print("  Папок:     "); print_u64(st.dir_count as u64); println("");
-            print("  Файлов:    "); print_u64(st.file_count as u64);
-            print(" / "); print_u64(st.max_files as u64); println("");
+            print("  Диск:      Disk #");
+            print_u64(st.drive_idx as u64);
+            println("");
+            print("  Всего:     ");
+            print_u64(st.total_kb);
+            println(" KB");
+            print("  Занято:    ");
+            print_u64(st.used_kb);
+            println(" KB");
+            print("  Свободно:  ");
+            print_u64(st.free_kb);
+            println(" KB");
+            print("  Папок:     ");
+            print_u64(st.dir_count as u64);
+            println("");
+            print("  Файлов:    ");
+            print_u64(st.file_count as u64);
+            print(" / ");
+            print_u64(st.max_files as u64);
+            println("");
         }
         Err(e) => {
             print_colored("Ошибка LutumFS: ", COL_FG_RED);
@@ -453,7 +494,10 @@ fn cmd_fs_mkfs() {
                 s.cwd_inode = ROOT_INODE;
             }
             explorer::refresh();
-            println_colored("Диск отформатирован в LutumFS v3.0 (/System, /Users, /Docs)!", COL_FG_GREEN);
+            println_colored(
+                "Диск отформатирован в LutumFS v3.0 (/System, /Users, /Docs)!",
+                COL_FG_GREEN,
+            );
         }
         Err(e) => {
             print_colored("Ошибка форматирования: ", COL_FG_RED);
@@ -466,7 +510,10 @@ fn cmd_fs_fsck() {
     match lutumfs::fsck() {
         Ok(()) => {
             explorer::refresh();
-            println_colored("Проверка LutumFS завершена: битовая карта восстановлена.", COL_FG_GREEN);
+            println_colored(
+                "Проверка LutumFS завершена: битовая карта восстановлена.",
+                COL_FG_GREEN,
+            );
         }
         Err(e) => {
             print_colored("Ошибка проверки: ", COL_FG_RED);
@@ -491,7 +538,11 @@ fn print_e820_map() {
         print(" (");
         print_u64(reg.length / 1024);
         print(" KB) -> ");
-        let col = if reg.region_type == 1 { COL_FG_GREEN } else { COL_FG_YELLOW };
+        let col = if reg.region_type == 1 {
+            COL_FG_GREEN
+        } else {
+            COL_FG_YELLOW
+        };
         println_colored(reg.type_name(), col);
     }
 }

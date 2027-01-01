@@ -109,12 +109,7 @@ pub fn report_exception(int_no: u64, err_code: u64, rip: u64, rsp: u64, rflags: 
 
     let mut out = FixedBuf::new();
     let _ = writeln!(&mut out, "LutumOS CPU EXCEPTION");
-    let _ = writeln!(
-        &mut out,
-        "vector {}: {}",
-        int_no,
-        exception_name(int_no)
-    );
+    let _ = writeln!(&mut out, "vector {}: {}", int_no, exception_name(int_no));
     let _ = writeln!(&mut out, "error code: 0x{:016x}", err_code);
     let _ = writeln!(&mut out, "RIP:        0x{:016x}", rip);
     let _ = writeln!(&mut out, "RSP:        0x{:016x}", rsp);

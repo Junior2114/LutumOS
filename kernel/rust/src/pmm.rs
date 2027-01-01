@@ -1,3 +1,5 @@
+//! Менеджер физической памяти (PMM): карта E820 и битовая карта кадров.
+
 use crate::sync::IrqMutex;
 use alloc::vec::Vec;
 
