@@ -160,6 +160,11 @@ pub extern "C" fn rust_irq_handler(frame: &InterruptFrame) {
         }
         outb(0x20, 0x20);
     }
+
+    // Таймер: после EOI вытесняем текущую задачу, если истёк квант.
+    if frame.int_no == 32 {
+        sched::preempt();
+    }
 }
 
 pub fn init() {

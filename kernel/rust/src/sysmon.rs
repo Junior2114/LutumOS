@@ -369,6 +369,10 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
         push_u64(&mut up_str, ata::list_drives().len() as u64);
         up_str.push_str(" NVMe:");
         push_u64(&mut up_str, nvme::list_drives().len() as u64);
+        up_str.push_str(" | Задач: ");
+        push_u64(&mut up_str, crate::sched::task_count() as u64);
+        up_str.push_str(" | Переключений: ");
+        push_u64(&mut up_str, crate::sched::switches());
         draw_text_clipped(
             canvas,
             sys_card.x + 12,

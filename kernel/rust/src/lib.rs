@@ -55,11 +55,11 @@ pub extern "C" fn kmain() -> ! {
         desktop::init(width, height);
     }
 
-    // Кооперативный планировщик: регистрируем текущую (idle) задачу и
+    // Вытесняющий планировщик: регистрируем текущую (idle) задачу и
     // запускаем две фоновые задачи для демонстрации многозадачности.
     sched::init();
-    sched::spawn(demo_task_a);
-    sched::spawn(demo_task_b);
+    sched::spawn_named("demo-a", sched::Priority::Normal, demo_task_a);
+    sched::spawn_named("demo-b", sched::Priority::Normal, demo_task_b);
 
     // Демонстрация: запускаем пользовательскую программу в ring 3.
     // Она работает до sti: прерывания в ring 3 запрещены, управление
