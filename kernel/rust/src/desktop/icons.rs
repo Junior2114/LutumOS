@@ -1,4 +1,6 @@
-use super::*;
+use crate::graphics::{Canvas, Color, Rect};
+
+use super::state::*;
 
 pub(super) fn draw_desktop_icon_by_app(canvas: &mut Canvas, app: AppId, bounds: Rect, alpha: u8, sel: bool) {
     match app {

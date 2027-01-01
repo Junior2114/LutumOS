@@ -1,4 +1,7 @@
-use super::*;
+use crate::graphics::{Canvas, Color, Rect};
+use crate::keyboard::Layout;
+
+use super::state::*;
 
 pub(super) fn draw_window_frame(
     canvas: &mut Canvas,
@@ -456,7 +459,7 @@ pub(super) fn draw_taskbar(
     canvas.fill_rounded_rect(Rect::new(dot_x - 3, dot_y - 3, 6, 6), 3, COL_ACCENT_TEAL);
 
     let mut time_buf = [b'-'; 8];
-    let mut date_buf = [b'-'; 5];
+    let mut date_buf = [b'-'; 8];
     if let Some(t) = clock {
         time_buf = [
             b'0' + (t.hour / 10) % 10,
@@ -468,16 +471,20 @@ pub(super) fn draw_taskbar(
             b'0' + (t.second / 10) % 10,
             b'0' + t.second % 10,
         ];
+        let yy = (t.year % 100) as u8;
         date_buf = [
             b'0' + (t.day / 10) % 10,
             b'0' + t.day % 10,
             b'.',
             b'0' + (t.month / 10) % 10,
             b'0' + t.month % 10,
+            b'.',
+            b'0' + (yy / 10) % 10,
+            b'0' + yy % 10,
         ];
     }
     let time_str = core::str::from_utf8(&time_buf).unwrap_or("--:--:--");
-    let date_str = core::str::from_utf8(&date_buf).unwrap_or("--.--");
+    let date_str = core::str::from_utf8(&date_buf).unwrap_or("--.--.--");
     let clock_col = if clock.is_some() {
         COL_TEXT_PRIMARY
     } else {
@@ -641,6 +648,11 @@ pub(super) fn draw_cursor<F: FnMut(i32, i32, Color)>(
 
 
 pub(super) fn draw_cursor_canvas(canvas: &mut Canvas, x: i32, y: i32, shape: CursorShape) {
+    // Мягкая тень под курсором: полупрозрачный сдвиг на 1 пиксель вправо
+    // и на 2 вниз. Она рисуется только под непрозрачными пикселями курсора.
+    draw_cursor(x, y, shape, |px, py, _| {
+        canvas.blend_pixel(px + 1, py + 2, Color::rgb(0, 0, 0), 110);
+    });
     draw_cursor(x, y, shape, |px, py, c| canvas.set_pixel(px, py, c));
 }
 
