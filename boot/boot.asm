@@ -10,7 +10,7 @@
 KERNEL_OFFSET  equ 0x10000
 VBE_INFO_ADDR  equ 0x5000
 E820_ADDR      equ 0x6000
-VBE_MODE       equ 0x118
+VBE_MODE       equ 0x0114
 MAX_CHUNK      equ 127       ; максимум секторов за один вызов INT 13h
 
 start:
@@ -134,11 +134,34 @@ setup_vbe:
     cmp ax, 0x004F
     jne vbe_error
 
-    mov ax, 0x4F02
-    mov bx, VBE_MODE | 0x4000
-    int 0x10
-    cmp ax, 0x004F
-    jne vbe_error
+    ; DISPI: 1280x720x32
+    mov dx, 0x01CE
+    mov ax, 1
+    out dx, ax
+    mov dx, 0x01CF
+    mov ax, 1920
+    out dx, ax
+
+    mov dx, 0x01CE
+    mov ax, 2
+    out dx, ax
+    mov dx, 0x01CF
+    mov ax, 1080
+    out dx, ax
+
+    mov dx, 0x01CE
+    mov ax, 3
+    out dx, ax
+    mov dx, 0x01CF
+    mov ax, 32
+    out dx, ax
+
+    mov dx, 0x01CE
+    mov ax, 4
+    out dx, ax
+    mov dx, 0x01CF
+    mov ax, 0x0041
+    out dx, ax
     ret
 
 vbe_error:

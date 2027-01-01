@@ -177,7 +177,7 @@ impl Canvas {
         }
     }
 
-    /// Прямоугольник со скруглёнными углами (радиус 4 px)
+    /// Прямоугольник со скруглёнными углами и сглаженными углами
     pub fn fill_rounded_rect(&mut self, rect: Rect, radius: i32, color: Color) {
         if rect.w <= 0 || rect.h <= 0 {
             return;
@@ -193,21 +193,159 @@ impl Canvas {
         self.fill_rect(Rect::new(rect.x, rect.y + r, r, rect.h - 2 * r), color);
         self.fill_rect(Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2 * r), color);
 
-        // Угловые дуги
-        let r_sq = r * r;
+        // Углы: сглаживание суперсэмплингом 4x4 (16 подточек на пиксель)
+        let scale = 8i64;
+        let r8 = (r as i64) * scale;
+        let r2 = r8 * r8;
         for dy in 0..r {
             for dx in 0..r {
-                let dist_x = r - dx - 1;
-                let dist_y = r - dy - 1;
-                if dist_x * dist_x + dist_y * dist_y <= r_sq {
-                    // Верхний левый
-                    self.set_pixel(rect.x + dx, rect.y + dy, color);
-                    // Верхний правый
-                    self.set_pixel(rect.x + rect.w - 1 - dx, rect.y + dy, color);
-                    // Нижний левый
-                    self.set_pixel(rect.x + dx, rect.y + rect.h - 1 - dy, color);
-                    // Нижний правый
-                    self.set_pixel(rect.x + rect.w - 1 - dx, rect.y + rect.h - 1 - dy, color);
+                let mut covered = 0u32;
+                for sy in 0..4 {
+                    let vy = r8 - ((dy as i64) * scale + (sy * 2 + 1) as i64);
+                    for sx in 0..4 {
+                        let vx = r8 - ((dx as i64) * scale + (sx * 2 + 1) as i64);
+                        if vx * vx + vy * vy <= r2 {
+                            covered += 1;
+                        }
+                    }
+                }
+                if covered == 0 {
+                    continue;
+                }
+                let alpha = ((covered * 255 + 8) / 16) as u8;
+                let pts = [
+                    (rect.x + dx, rect.y + dy),
+                    (rect.x + rect.w - 1 - dx, rect.y + dy),
+                    (rect.x + dx, rect.y + rect.h - 1 - dy),
+                    (rect.x + rect.w - 1 - dx, rect.y + rect.h - 1 - dy),
+                ];
+                for (px, py) in pts {
+                    if covered == 16 {
+                        self.set_pixel(px, py, color);
+                    } else {
+                        self.blend_pixel(px, py, color, alpha);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Полупрозрачный прямоугольник со скруглёнными углами
+    pub fn fill_rounded_rect_alpha(&mut self, rect: Rect, radius: i32, color: Color, alpha: u8) {
+        if rect.w <= 0 || rect.h <= 0 || alpha == 0 {
+            return;
+        }
+        let r = radius.min(rect.w / 2).min(rect.h / 2).max(0);
+        for dy in 0..rect.h {
+            let inset = rounded_row_inset(rect.h, r, dy);
+            let w = rect.w - inset * 2;
+            if w > 0 {
+                self.fill_rect_alpha(Rect::new(rect.x + inset, rect.y + dy, w, 1), color, alpha);
+            }
+        }
+    }
+
+    /// Контур скруглённого прямоугольника
+    pub fn draw_rounded_rect_outline(&mut self, rect: Rect, radius: i32, thickness: i32, color: Color) {
+        self.draw_rounded_rect_outline_inner(rect, radius, thickness, color, 255);
+    }
+
+    /// Полупрозрачный контур скруглённого прямоугольника
+    pub fn draw_rounded_rect_outline_alpha(
+        &mut self,
+        rect: Rect,
+        radius: i32,
+        thickness: i32,
+        color: Color,
+        alpha: u8,
+    ) {
+        self.draw_rounded_rect_outline_inner(rect, radius, thickness, color, alpha);
+    }
+
+    fn draw_rounded_rect_outline_inner(
+        &mut self,
+        rect: Rect,
+        radius: i32,
+        thickness: i32,
+        color: Color,
+        alpha: u8,
+    ) {
+        if rect.w <= 0 || rect.h <= 0 || thickness <= 0 || alpha == 0 {
+            return;
+        }
+        let r = radius.min(rect.w / 2).min(rect.h / 2).max(0);
+        for dy in 0..rect.h {
+            let inset = rounded_row_inset(rect.h, r, dy);
+            let w = rect.w - inset * 2;
+            if w <= 0 {
+                continue;
+            }
+            if dy < thickness || dy >= rect.h - thickness {
+                let seg = Rect::new(rect.x + inset, rect.y + dy, w, 1);
+                if alpha == 255 {
+                    self.fill_rect(seg, color);
+                } else {
+                    self.fill_rect_alpha(seg, color, alpha);
+                }
+            } else {
+                let t = thickness.min(w);
+                let left = Rect::new(rect.x + inset, rect.y + dy, t, 1);
+                let right = Rect::new(rect.x + rect.w - inset - t, rect.y + dy, t, 1);
+                if alpha == 255 {
+                    self.fill_rect(left, color);
+                    self.fill_rect(right, color);
+                } else {
+                    self.fill_rect_alpha(left, color, alpha);
+                    self.fill_rect_alpha(right, color, alpha);
+                }
+            }
+        }
+    }
+
+    /// Вертикальный градиент из трёх цветов: верхний, средний, нижний
+    pub fn fill_gradient_v3(&mut self, rect: Rect, top: Color, mid: Color, bottom: Color) {
+        if rect.w <= 0 || rect.h <= 0 {
+            return;
+        }
+        let h1 = ((rect.h * 55) / 100).max(1).min(rect.h);
+        if h1 < rect.h {
+            self.fill_gradient_v(Rect::new(rect.x, rect.y, rect.w, h1), top, mid);
+            self.fill_gradient_v(
+                Rect::new(rect.x, rect.y + h1, rect.w, rect.h - h1),
+                mid,
+                bottom,
+            );
+        } else {
+            self.fill_gradient_v(rect, top, bottom);
+        }
+    }
+
+    /// Мягкое круглое свечение с плавным спадом яркости к краю
+    pub fn fill_glow(&mut self, cx: i32, cy: i32, radius: i32, color: Color, max_alpha: u8) {
+        if radius <= 0 || max_alpha == 0 {
+            return;
+        }
+        let r = radius;
+        let r2 = (r as i64) * (r as i64);
+        let x0 = (cx - r).max(self.clip.x).max(0);
+        let y0 = (cy - r).max(self.clip.y).max(0);
+        let x1 = (cx + r + 1)
+            .min(self.clip.x + self.clip.w)
+            .min(self.width());
+        let y1 = (cy + r + 1)
+            .min(self.clip.y + self.clip.h)
+            .min(self.height());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dx = (x - cx) as i64;
+                let dy = (y - cy) as i64;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= r2 {
+                    let f = r2 - d2;
+                    let a = (f * f * (max_alpha as i64)) / (r2 * r2);
+                    if a > 0 {
+                        self.blend_pixel(x, y, color, a.min(255) as u8);
+                    }
                 }
             }
         }
@@ -242,6 +380,31 @@ impl Canvas {
     }
 
     /// Вертикальный линейный градиент
+    pub fn draw_circle_outline(&mut self, cx: i32, cy: i32, radius: i32, color: Color, alpha: u8) {
+        if radius <= 0 { return; }
+        // Bresenham circle
+        let mut x = radius;
+        let mut y = 0i32;
+        let mut err = 0i32;
+        while x >= y {
+            let pts = [
+                (cx + x, cy + y), (cx + y, cy + x),
+                (cx - y, cy + x), (cx - x, cy + y),
+                (cx - x, cy - y), (cx - y, cy - x),
+                (cx + y, cy - x), (cx + x, cy - y),
+            ];
+            for (px, py) in pts {
+                self.blend_pixel(px, py, color, alpha);
+            }
+            y += 1;
+            err += 1 + 2 * y;
+            if 2 * (err - x) + 1 > 0 {
+                x -= 1;
+                err += 1 - 2 * x;
+            }
+        }
+    }
+
     pub fn fill_gradient_v(&mut self, rect: Rect, top: Color, bottom: Color) {
         if rect.h <= 0 {
             return;
@@ -334,16 +497,56 @@ impl Canvas {
     }
 }
 
+/// Горизонтальный отступ строки для скруглённого прямоугольника
+#[inline]
+fn rounded_row_inset(total_h: i32, r: i32, dy: i32) -> i32 {
+    if r <= 0 || dy < 0 || dy >= total_h {
+        return 0;
+    }
+    let d = if dy < r {
+        r - 1 - dy
+    } else if dy >= total_h - r {
+        dy - (total_h - r)
+    } else {
+        return 0;
+    };
+    let r_sq = r * r;
+    for dx in 0..r {
+        let ox = r - 1 - dx;
+        if ox * ox + d * d <= r_sq {
+            return dx;
+        }
+    }
+    r
+}
+
 static CANVAS: IrqMutex<Option<Canvas>> = IrqMutex::new(None);
+static FRAME_CACHE: IrqMutex<Option<Vec<u32>>> = IrqMutex::new(None);
 
 pub fn init() -> Option<(usize, usize)> {
     unsafe {
         let base = VBE_INFO_ADDR as *const u8;
-        let pitch = core::ptr::read_unaligned(base.add(16) as *const u16) as usize;
-        let width = core::ptr::read_unaligned(base.add(18) as *const u16) as usize;
-        let height = core::ptr::read_unaligned(base.add(20) as *const u16) as usize;
-        let bpp = core::ptr::read_volatile(base.add(25));
-        let addr = core::ptr::read_unaligned(base.add(40) as *const u32) as usize;
+        // Разрешение задаётся через DISPI (1280x720x32); VBE ModeInfoBlock
+        // (0x0114) используется только как запасной источник LFB.
+        let width = 1920usize;
+        let height = 1080usize;
+        let bpp = 32u8;
+        let pitch = width * 4;
+        // LFB-адрес берём из PCI BAR видеокарты (QEMU 0xFD000000,
+        // VirtualBox 0xE0000000); запасной вариант — VBE ModeInfoBlock.
+        let mut addr = 0usize;
+        for dev in crate::pci::scan_bus() {
+            if dev.class_code == 0x03 {
+                crate::pci::enable_bus_master_and_mem(dev.bus, dev.slot, dev.func);
+                let bar = crate::pci::read_bar64(dev.bus, dev.slot, dev.func);
+                if bar != 0 && addr == 0 {
+                    addr = bar as usize;
+                }
+            }
+        }
+        if addr == 0 {
+            addr = core::ptr::read_unaligned(base.add(40) as *const u32) as usize;
+        }
 
         if addr != 0 && width > 0 && height > 0 {
             let fb = FramebufferInfo {
@@ -368,11 +571,49 @@ pub fn init() -> Option<(usize, usize)> {
 }
 
 /// Выполняет пакетную отрисовку кадра в Canvas и сразу выводит его на экран
+pub fn update_cursor<F: FnOnce(&mut Canvas)>(old_rect: Rect, new_rect: Rect, draw_fn: F) {
+    let mut guard = CANVAS.lock();
+    if let Some(ref mut canvas) = *guard {
+        let cache = FRAME_CACHE.lock();
+        if let Some(ref cached) = *cache {
+            let w = canvas.fb.width;
+            let h = canvas.fb.height;
+            // Restore old and new rects from cache.
+            for r in [old_rect, new_rect] {
+                let x0 = r.x.max(0) as usize;
+                let y0 = r.y.max(0) as usize;
+                let x1 = (r.x + r.w).max(0).min(w as i32) as usize;
+                let y1 = (r.y + r.h).max(0).min(h as i32) as usize;
+                for py in y0..y1 {
+                    let src = py * w + x0;
+                    let dst = py * w + x0;
+                    let len = x1 - x0;
+                    if src + len <= cached.len() && dst + len <= canvas.backbuffer.len() {
+                        canvas.backbuffer[dst..dst + len].copy_from_slice(&cached[src..src + len]);
+                    }
+                }
+            }
+        }
+        drop(cache);
+        draw_fn(canvas);
+        canvas.present();
+    }
+}
+
 pub fn render_frame<F: FnOnce(&mut Canvas)>(draw_fn: F) {
     let mut guard = CANVAS.lock();
     if let Some(ref mut canvas) = *guard {
         draw_fn(canvas);
         canvas.present();
+        let mut cache = FRAME_CACHE.lock();
+        match cache.as_mut() {
+            Some(v) if v.len() == canvas.backbuffer.len() => {
+                v.copy_from_slice(&canvas.backbuffer);
+            }
+            _ => {
+                *cache = Some(canvas.backbuffer.clone());
+            }
+        }
     }
 }
 

@@ -53,10 +53,11 @@ _start:
     or eax, 1 << 5
     mov cr4, eax
 
-    ; 7. Включаем Long Mode (bit 8 LME в MSR 0xC0000080)
+    ; 7. Включаем Long Mode (bit 8 LME) и запрет исполнения для NX-страниц (bit 11 NXE)
+    ;    в MSR 0xC0000080 (EFER)
     mov ecx, 0xC0000080
     rdmsr
-    or eax, 1 << 8
+    or eax, (1 << 8) | (1 << 11)
     wrmsr
 
     ; 8. Включаем Paging (bit 31 в CR0)

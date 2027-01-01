@@ -289,10 +289,12 @@ pub fn init() {
         }
 
         // 4. Команда Admin Identify Controller (Opcode 0x06, CNS = 1)
-        let mut id_ctrl_cmd = NvmeSubmissionEntry::default();
-        id_ctrl_cmd.cdw0 = 0x06;
-        id_ctrl_cmd.prp1 = identify_buf_phys;
-        id_ctrl_cmd.cdw10 = 1;
+        let id_ctrl_cmd = NvmeSubmissionEntry {
+            cdw0: 0x06,
+            prp1: identify_buf_phys,
+            cdw10: 1,
+            ..NvmeSubmissionEntry::default()
+        };
 
         if ctrl.submit_admin(id_ctrl_cmd).is_ok() {
             let raw = core::slice::from_raw_parts(identify_buf_phys as *const u8, 4096);
@@ -309,11 +311,13 @@ pub fn init() {
 
         // 5. Команда Admin Identify Namespace 1 (Opcode 0x06, NSID = 1, CNS = 0)
         core::ptr::write_bytes(identify_buf_phys as *mut u8, 0, 4096);
-        let mut id_ns_cmd = NvmeSubmissionEntry::default();
-        id_ns_cmd.cdw0 = 0x06;
-        id_ns_cmd.nsid = 1;
-        id_ns_cmd.prp1 = identify_buf_phys;
-        id_ns_cmd.cdw10 = 0;
+        let id_ns_cmd = NvmeSubmissionEntry {
+            cdw0: 0x06,
+            nsid: 1,
+            prp1: identify_buf_phys,
+            cdw10: 0,
+            ..NvmeSubmissionEntry::default()
+        };
 
         if ctrl.submit_admin(id_ns_cmd).is_ok() {
             let ns_ptr = identify_buf_phys as *const u8;
@@ -330,19 +334,23 @@ pub fn init() {
         }
 
         // 6. Создаём I/O Completion Queue #1 (Opcode 0x05)
-        let mut create_cq = NvmeSubmissionEntry::default();
-        create_cq.cdw0 = 0x05;
-        create_cq.prp1 = io_cq_phys;
-        create_cq.cdw10 = (((QUEUE_DEPTH - 1) as u32) << 16) | 1; // QSIZE | QID=1
-        create_cq.cdw11 = 1; // Physically Contiguous (PC = 1)
+        let create_cq = NvmeSubmissionEntry {
+            cdw0: 0x05,
+            prp1: io_cq_phys,
+            cdw10: (((QUEUE_DEPTH - 1) as u32) << 16) | 1, // QSIZE | QID=1
+            cdw11: 1, // Physically Contiguous (PC = 1)
+            ..NvmeSubmissionEntry::default()
+        };
         let _ = ctrl.submit_admin(create_cq);
 
         // 7. Создаём I/O Submission Queue #1 (Opcode 0x01)
-        let mut create_sq = NvmeSubmissionEntry::default();
-        create_sq.cdw0 = 0x01;
-        create_sq.prp1 = io_sq_phys;
-        create_sq.cdw10 = (((QUEUE_DEPTH - 1) as u32) << 16) | 1; // QSIZE | QID=1
-        create_sq.cdw11 = (1 << 16) | 1; // CQID=1 | Physically Contiguous (PC = 1)
+        let create_sq = NvmeSubmissionEntry {
+            cdw0: 0x01,
+            prp1: io_sq_phys,
+            cdw10: (((QUEUE_DEPTH - 1) as u32) << 16) | 1, // QSIZE | QID=1
+            cdw11: (1 << 16) | 1, // CQID=1 | Physically Contiguous (PC = 1)
+            ..NvmeSubmissionEntry::default()
+        };
         let _ = ctrl.submit_admin(create_sq);
 
         pmm::free_frame(identify_buf_phys);
@@ -368,13 +376,15 @@ pub fn read_sector(lba: u64, out_buf: &mut [u8]) -> Result<(), &'static str> {
 
     let dma_page = pmm::alloc_frame().ok_or("Out of DMA memory")?;
 
-    let mut read_cmd = NvmeSubmissionEntry::default();
-    read_cmd.cdw0 = 0x02; // NVMe I/O Read Opcode
-    read_cmd.nsid = 1;
-    read_cmd.prp1 = dma_page;
-    read_cmd.cdw10 = lba as u32;
-    read_cmd.cdw11 = (lba >> 32) as u32;
-    read_cmd.cdw12 = 0; // 0 = 1 логический блок (NLB = count - 1)
+    let read_cmd = NvmeSubmissionEntry {
+        cdw0: 0x02, // NVMe I/O Read Opcode
+        nsid: 1,
+        prp1: dma_page,
+        cdw10: lba as u32,
+        cdw11: (lba >> 32) as u32,
+        cdw12: 0, // 0 = 1 логический блок (NLB = count - 1)
+        ..NvmeSubmissionEntry::default()
+    };
 
     let res = unsafe { ctrl.submit_io(read_cmd) };
     if res.is_ok() {

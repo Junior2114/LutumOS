@@ -24,6 +24,59 @@ pub const COL_FG_MUTED: Color = Color::rgb(149, 165, 166);
 const COL_SCROLL_TRACK: Color = Color::rgb(24, 32, 42);
 const COL_STATUS_BAR: Color = Color::rgb(20, 27, 36);
 
+#[derive(Copy, Clone)]
+struct TermTheme {
+    name: &'static str,
+    bg: Color,
+    fg: Color,
+    prompt: Color,
+    accent: Color,
+    muted: Color,
+}
+
+const THEMES: [TermTheme; 5] = [
+    TermTheme {
+        name: "Тёмная (по умолч.)",
+        bg: Color::rgb(14, 19, 25),
+        fg: Color::rgb(236, 240, 241),
+        prompt: Color::rgb(46, 213, 115),
+        accent: Color::rgb(26, 188, 156),
+        muted: Color::rgb(149, 165, 166),
+    },
+    TermTheme {
+        name: "Светлая",
+        bg: Color::rgb(236, 240, 241),
+        fg: Color::rgb(30, 39, 46),
+        prompt: Color::rgb(39, 174, 96),
+        accent: Color::rgb(41, 128, 185),
+        muted: Color::rgb(127, 140, 141),
+    },
+    TermTheme {
+        name: "Матрица",
+        bg: Color::rgb(0, 10, 0),
+        fg: Color::rgb(0, 255, 65),
+        prompt: Color::rgb(0, 200, 0),
+        accent: Color::rgb(0, 255, 65),
+        muted: Color::rgb(0, 120, 0),
+    },
+    TermTheme {
+        name: "Янтарь",
+        bg: Color::rgb(20, 14, 0),
+        fg: Color::rgb(255, 191, 0),
+        prompt: Color::rgb(255, 165, 0),
+        accent: Color::rgb(255, 215, 0),
+        muted: Color::rgb(180, 120, 0),
+    },
+    TermTheme {
+        name: "Океан",
+        bg: Color::rgb(6, 18, 30),
+        fg: Color::rgb(174, 214, 241),
+        prompt: Color::rgb(52, 152, 219),
+        accent: Color::rgb(26, 188, 156),
+        muted: Color::rgb(93, 173, 226),
+    },
+];
+
 #[derive(Clone)]
 struct TermSpan {
     text: String,
@@ -51,10 +104,14 @@ struct TerminalState {
     cmd_history: Vec<String>,
     history_pos: Option<usize>,
     scroll_offset: usize,
+    scroll_target: usize,
     last_visible_rows: usize,
     cwd_inode: u16,
     current_color: Color,
     dirty: bool,
+    theme: usize,
+    settings_open: bool,
+    last_area: Rect,
 }
 
 static TERM: IrqMutex<Option<TerminalState>> = IrqMutex::new(None);
@@ -109,6 +166,7 @@ fn push_text_unlocked(state: &mut TerminalState, text: &str, color: Color) {
         }
     }
     state.scroll_offset = 0;
+            state.scroll_target = 0;
     state.dirty = true;
 }
 
@@ -147,6 +205,24 @@ pub fn println(text: &str) {
             .unwrap_or(COL_FG_DEFAULT)
     };
     println_colored(text, color);
+}
+
+fn push_u64(s: &mut String, mut n: u64) {
+    if n == 0 {
+        s.push('0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = 0;
+    while n > 0 {
+        buf[i] = b'0' + (n % 10) as u8;
+        i += 1;
+        n /= 10;
+    }
+    while i > 0 {
+        i -= 1;
+        s.push(buf[i] as char);
+    }
 }
 
 pub fn print_u64(mut num: u64) {
@@ -218,6 +294,7 @@ pub fn clear() {
         state.lines.clear();
         state.lines.push(TermLine::new());
         state.scroll_offset = 0;
+            state.scroll_target = 0;
         state.dirty = true;
     }
 }
@@ -228,15 +305,15 @@ pub fn scroll_by(lines_delta: i32) {
         let history_slots = state.last_visible_rows.saturating_sub(1);
         let max_scroll = state.lines.len().saturating_sub(history_slots);
 
-        let new_offset = if lines_delta < 0 {
-            state.scroll_offset.saturating_add((-lines_delta) as usize)
+        let new_target = if lines_delta < 0 {
+            state.scroll_target.saturating_add((-lines_delta) as usize)
         } else {
-            state.scroll_offset.saturating_sub(lines_delta as usize)
+            state.scroll_target.saturating_sub(lines_delta as usize)
         };
 
-        let clamped = new_offset.min(max_scroll);
-        if clamped != state.scroll_offset {
-            state.scroll_offset = clamped;
+        let clamped = new_target.min(max_scroll);
+        if clamped != state.scroll_target {
+            state.scroll_target = clamped;
             state.dirty = true;
         }
     }
@@ -249,10 +326,14 @@ pub fn init() {
         cmd_history: Vec::new(),
         history_pos: None,
         scroll_offset: 0,
+        scroll_target: 0,
         last_visible_rows: 22,
         cwd_inode: ROOT_INODE,
         current_color: COL_FG_DEFAULT,
         dirty: true,
+        theme: 0,
+        settings_open: false,
+        last_area: Rect::new(0, 0, 0, 0),
     };
     state.lines.push(TermLine::new());
     push_text_unlocked(&mut state, "LutumOS 64-bit Graphical Terminal\n", COL_FG_CYAN);
@@ -262,6 +343,78 @@ pub fn init() {
         COL_FG_MUTED,
     );
     *TERM.lock() = Some(state);
+}
+
+pub fn handle_click(mx: i32, my: i32) -> bool {
+    let area = {
+        let guard = TERM.lock();
+        match *guard {
+            Some(ref s) => s.last_area,
+            None => return false,
+        }
+    };
+    if !area.contains(mx, my) {
+        return false;
+    }
+
+    let status_bar = Rect::new(area.x + 1, area.y + area.h - 26, area.w - 2, 25);
+    let settings_btn = Rect::new(status_bar.x + status_bar.w - 118, status_bar.y + 4, 106, 18);
+    if settings_btn.contains(mx, my) {
+        let mut guard = TERM.lock();
+        if let Some(ref mut s) = *guard {
+            s.settings_open = !s.settings_open;
+            s.dirty = true;
+        }
+        return true;
+    }
+
+    // Если панель открыта — обрабатываем выбор темы и клик вне панели.
+    let settings_open = {
+        let guard = TERM.lock();
+        guard.as_ref().map(|s| s.settings_open).unwrap_or(false)
+    };
+    if settings_open {
+        let panel_w = 280i32;
+        let panel_h = 36 + (THEMES.len() as i32) * 22 + 28;
+        let panel = Rect::new(
+            area.x + (area.w - panel_w) / 2,
+            area.y + 16,
+            panel_w,
+            panel_h,
+        );
+        if !panel.contains(mx, my) {
+            let mut guard = TERM.lock();
+            if let Some(ref mut s) = *guard {
+                s.settings_open = false;
+                s.dirty = true;
+            }
+            return true;
+        }
+        for i in 0..THEMES.len() {
+            let row = Rect::new(panel.x + 12, panel.y + 30 + (i as i32) * 22, panel.w - 24, 18);
+            if row.contains(mx, my) {
+                let mut guard = TERM.lock();
+                if let Some(ref mut s) = *guard {
+                    s.theme = i;
+                    s.settings_open = false;
+                    s.dirty = true;
+                }
+                return true;
+            }
+        }
+        let close_btn = Rect::new(panel.x + panel.w - 74, panel.y + panel.h - 22, 62, 16);
+        if close_btn.contains(mx, my) {
+            let mut guard = TERM.lock();
+            if let Some(ref mut s) = *guard {
+                s.settings_open = false;
+                s.dirty = true;
+            }
+            return true;
+        }
+        return true;
+    }
+
+    false
 }
 
 pub fn take_dirty() -> bool {
@@ -296,6 +449,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                 state.history_pos = Some(next_idx);
                 state.input = state.cmd_history[next_idx].clone();
                 state.scroll_offset = 0;
+            state.scroll_target = 0;
                 state.dirty = true;
                 return true;
             }
@@ -314,6 +468,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                         state.input.clear();
                     }
                     state.scroll_offset = 0;
+            state.scroll_target = 0;
                     state.dirty = true;
                     return true;
                 }
@@ -359,6 +514,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                     state.input.clear();
                     state.history_pos = None;
                     state.scroll_offset = 0;
+            state.scroll_target = 0;
                     line
                 } else {
                     return false;
@@ -383,6 +539,7 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
                 if state.input.chars().count() < 120 {
                     state.input.push(ch);
                     state.scroll_offset = 0;
+            state.scroll_target = 0;
                     state.dirty = true;
                     return true;
                 }
@@ -393,18 +550,48 @@ pub fn handle_key_event(ev: KeyEvent) -> bool {
     }
 }
 
-pub fn draw_into(canvas: &mut Canvas, area: Rect, blink_on: bool) {
+pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bool) {
     let mut guard = TERM.lock();
     let state = match *guard {
         Some(ref mut s) => s,
         None => return,
     };
 
+    state.last_area = area;
+
     let status_h = 26;
     let text_area = Rect::new(area.x, area.y, area.w, area.h - status_h);
     let inner = text_area.inset(14, 12);
+
+    let theme = THEMES[state.theme.min(THEMES.len() - 1)];
+
+    // Плавный скролл: подтягиваем текущее смещение к целевому.
+    let visible_rows_tmp = (inner.h / 18).max(1) as usize;
+    let max_scroll_tmp = state.lines.len().saturating_sub(visible_rows_tmp.saturating_sub(1));
+    if state.scroll_target > max_scroll_tmp {
+        state.scroll_target = max_scroll_tmp;
+    }
+    if state.scroll_offset > max_scroll_tmp {
+        state.scroll_offset = max_scroll_tmp;
+    }
+    if state.scroll_offset != state.scroll_target {
+        let diff = state.scroll_target as isize - state.scroll_offset as isize;
+        let step = if diff > 0 { diff.min(2) } else { diff.max(-2) };
+        state.scroll_offset = (state.scroll_offset as isize + step) as usize;
+        state.dirty = true;
+    }
     let glyph_w = 8;
     let row_h = 18;
+
+    // Фон терминала: мягкий градиент и лёгкая виньетка по краям.
+    canvas.fill_gradient_v(text_area, theme.bg.lerp(Color::rgb(0, 0, 0), 40), theme.bg);
+    canvas.fill_rect_alpha(
+        Rect::new(text_area.x, text_area.y, text_area.w, 3),
+        Color::rgb(255, 255, 255),
+        12,
+    );
+    // Тонкая внутренняя рамка.
+    canvas.draw_rounded_rect_outline(text_area, 6, 1, theme.muted.blend_over(theme.bg, 120));
 
     let visible_rows = (inner.h / row_h).max(1) as usize;
     state.last_visible_rows = visible_rows;
@@ -445,19 +632,19 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, blink_on: bool) {
 
         for ch in "LutumOS:".chars() {
             if drawn >= max_cols { break; }
-            canvas.draw_char(input_x, cur_y, ch, COL_FG_GREEN, 1);
+            canvas.draw_char(input_x, cur_y, ch, theme.prompt, 1);
             input_x += glyph_w;
             drawn += 1;
         }
         for ch in cwd_path.chars() {
             if drawn >= max_cols { break; }
-            canvas.draw_char(input_x, cur_y, ch, COL_FG_CYAN, 1);
+            canvas.draw_char(input_x, cur_y, ch, theme.accent, 1);
             input_x += glyph_w;
             drawn += 1;
         }
         for ch in "> ".chars() {
             if drawn >= max_cols { break; }
-            canvas.draw_char(input_x, cur_y, ch, COL_FG_GREEN, 1);
+            canvas.draw_char(input_x, cur_y, ch, theme.prompt, 1);
             input_x += glyph_w;
             drawn += 1;
         }
@@ -477,17 +664,21 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, blink_on: bool) {
 
     let max_scroll = total_history.saturating_sub(visible_rows.saturating_sub(1));
     if max_scroll > 0 {
-        let track = Rect::new(text_area.x + text_area.w - 8, text_area.y + 6, 4, text_area.h - 12);
-        canvas.fill_rounded_rect(track, 2, COL_SCROLL_TRACK);
+        let track = Rect::new(text_area.x + text_area.w - 10, text_area.y + 8, 6, text_area.h - 16);
+        canvas.fill_rounded_rect(track, 3, COL_SCROLL_TRACK);
+        canvas.fill_rounded_rect_alpha(track, 3, Color::rgb(255, 255, 255), 8);
 
-        let thumb_h = ((visible_rows * track.h as usize) / total_history.max(1)).max(18) as i32;
+        let thumb_h = ((visible_rows * track.h as usize) / total_history.max(1)).max(20) as i32;
         let travel = (track.h - thumb_h).max(0);
         let thumb_y = track.y + travel - ((state.scroll_offset as i32 * travel) / max_scroll as i32);
-        canvas.fill_rounded_rect(Rect::new(track.x, thumb_y, 4, thumb_h), 2, COL_FG_CYAN);
+        let thumb = Rect::new(track.x, thumb_y, 6, thumb_h);
+        canvas.fill_rounded_rect(thumb, 3, theme.accent);
+        canvas.fill_glow(thumb.x + 3, thumb.y + thumb_h / 2, 8, theme.accent, 60);
     }
 
     let status_bar = Rect::new(area.x + 1, area.y + area.h - status_h, area.w - 2, status_h - 1);
-    canvas.fill_rect(status_bar, COL_STATUS_BAR);
+    canvas.fill_gradient_v(status_bar, Color::rgb(24, 34, 46), COL_STATUS_BAR);
+    canvas.fill_rect(Rect::new(status_bar.x, status_bar.y, status_bar.w, 1), theme.accent.blend_over(COL_STATUS_BAR, 80));
     canvas.fill_rect(
         Rect::new(status_bar.x, status_bar.y, status_bar.w, 1),
         Color::rgb(38, 50, 65),
@@ -497,7 +688,72 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, blink_on: bool) {
         Layout::En => "Раскладка: EN (Alt+Shift)",
         Layout::Ru => "Раскладка: RU (Alt+Shift)",
     };
-    canvas.draw_text(status_bar.x + 12, status_bar.y + 5, lang_label, COL_FG_MUTED, 1);
+    canvas.draw_text(status_bar.x + 12, status_bar.y + 5, lang_label, theme.muted, 1);
+    let theme_label = THEMES[state.theme.min(THEMES.len() - 1)].name;
+    canvas.draw_text(
+        status_bar.x + 12 + (lang_label.chars().count() as i32) * 8 + 12,
+        status_bar.y + 5,
+        theme_label,
+        theme.accent,
+        1,
+    );
+
+    // Кнопка «Параметры» справа в строке состояния.
+    let settings_btn = Rect::new(status_bar.x + status_bar.w - 118, status_bar.y + 4, 106, 18);
+    let settings_hover = settings_btn.contains(mx, my);
+    let settings_bg = if state.settings_open {
+        theme.accent
+    } else if settings_hover {
+        Color::rgb(46, 60, 78)
+    } else {
+        Color::rgb(34, 45, 58)
+    };
+    canvas.fill_rounded_rect(settings_btn, 4, settings_bg);
+    canvas.draw_rounded_rect_outline(settings_btn, 4, 1, theme.accent);
+    canvas.draw_text(
+        settings_btn.x + 8,
+        settings_btn.y + 2,
+        "Параметры",
+        if state.settings_open { theme.bg } else { theme.fg },
+        1,
+    );
+
+    // Панель выбора темы.
+    if state.settings_open {
+        let panel_w = 280i32;
+        let panel_h = 36 + (THEMES.len() as i32) * 22 + 28;
+        let panel = Rect::new(
+            area.x + (area.w - panel_w) / 2,
+            area.y + 16,
+            panel_w,
+            panel_h,
+        );
+        canvas.fill_rounded_rect_alpha(panel, 8, Color::rgb(8, 12, 18), 235);
+        canvas.draw_rounded_rect_outline(panel, 8, 1, theme.accent);
+        canvas.draw_text(panel.x + 12, panel.y + 10, "Тема терминала", theme.fg, 1);
+        for (i, th) in THEMES.iter().enumerate() {
+            let row = Rect::new(panel.x + 12, panel.y + 30 + (i as i32) * 22, panel.w - 24, 18);
+            let row_hover = row.contains(mx, my);
+            let row_bg = if i == state.theme {
+                theme.accent
+            } else if row_hover {
+                Color::rgb(34, 46, 60)
+            } else {
+                Color::rgb(24, 32, 42)
+            };
+            canvas.fill_rounded_rect(row, 4, row_bg);
+            canvas.draw_text(
+                row.x + 8,
+                row.y + 2,
+                th.name,
+                if i == state.theme { theme.bg } else { theme.fg },
+                1,
+            );
+        }
+        let close_btn = Rect::new(panel.x + panel.w - 74, panel.y + panel.h - 22, 62, 16);
+        canvas.fill_rounded_rect(close_btn, 4, Color::rgb(70, 34, 34));
+        canvas.draw_text(close_btn.x + 8, close_btn.y + 1, "Закрыть", Color::rgb(255, 200, 200), 1);
+    }
 
     if state.scroll_offset > 0 && status_bar.w > 340 {
         canvas.draw_text(
@@ -519,11 +775,11 @@ fn execute_command(line: &str) {
     match args[0] {
         "help" | "помощь" => {
             println_colored("Доступные команды LutumOS:", COL_FG_CYAN);
-            println("  test        - Запустить все 19 тестов подсистем ядра");
+            println("  test        - Запустить все 21 тестов подсистем ядра");
             println("  ring3       - Запустить пользовательскую программу (ring 3 + syscalls)");
             println("  ls / cd / pwd / mkdir - Навигация по папкам LutumFS");
             println("  cat / touch / write / rm - Работа с файлами на диске");
-            println("  df / mkfs   - Статистика и форматирование LutumFS");
+            println("  df / mkfs / fsck - Статистика, форматирование и проверка LutumFS");
             println("  mmap        - Физическая карта памяти BIOS E820");
             println("  disks / nvme / lspci - Обзор дисков и устройств PCI");
             println("  mem / uptime / clear / about / reboot");
@@ -538,6 +794,62 @@ fn execute_command(line: &str) {
         "rm" | "del" => cmd_fs_rm(&args),
         "df" => cmd_fs_df(),
         "mkfs" => cmd_fs_mkfs(),
+        "fsck" => cmd_fs_fsck(),
+        "date" => {
+            if let Some(t) = crate::rtc::read_time() {
+                let mut s = alloc::string::String::new();
+                push_u64(&mut s, t.day as u64);
+                s.push('.');
+                push_u64(&mut s, t.month as u64);
+                s.push('.');
+                push_u64(&mut s, t.year as u64);
+                s.push(' ');
+                push_u64(&mut s, t.hour as u64);
+                s.push(':');
+                if t.minute < 10 { s.push('0'); }
+                push_u64(&mut s, t.minute as u64);
+                s.push(':');
+                if t.second < 10 { s.push('0'); }
+                push_u64(&mut s, t.second as u64);
+                println_colored(&s, COL_FG_CYAN);
+            } else {
+                println_colored("RTC недоступны", COL_FG_RED);
+            }
+        }
+        "theme" => {
+            let args: Vec<&str> = line.split_whitespace().collect();
+            if args.len() == 1 {
+                println_colored("Доступные темы:", COL_FG_CYAN);
+                for (i, th) in THEMES.iter().enumerate() {
+                    let mut s = alloc::string::String::new();
+                    push_u64(&mut s, i as u64);
+                    s.push_str("  ");
+                    s.push_str(th.name);
+                    println(&s);
+                }
+                println_colored("Использование: theme <номер>", COL_FG_MUTED);
+            } else if let Ok(n) = args[1].parse::<usize>() {
+                if n < THEMES.len() {
+                    let mut guard = TERM.lock();
+                    if let Some(ref mut s) = *guard {
+                        s.theme = n;
+                        s.dirty = true;
+                    }
+                    let name = THEMES[n].name;
+                    drop(guard);
+                    let mut msg = alloc::string::String::from("Тема изменена: ");
+                    msg.push_str(name);
+                    println_colored(&msg, COL_FG_GREEN);
+                } else {
+                    println_colored("Неверный номер темы", COL_FG_RED);
+                }
+            } else {
+                println_colored("Использование: theme <номер>", COL_FG_RED);
+            }
+        }
+        "whoami" => {
+            println_colored("LutumOS user", COL_FG_CYAN);
+        }
         "mmap" => print_e820_map(),
         "disks" | "lsblk" => print_ata_drives(),
         "diskread" => cmd_disk_read(&args),
@@ -834,7 +1146,7 @@ fn cmd_fs_rm(args: &[&str]) {
 fn cmd_fs_df() {
     match lutumfs::stats() {
         Ok(st) => {
-            println_colored("Файловая система LutumFS v2.0:", COL_FG_CYAN);
+            println_colored("Файловая система LutumFS v3.0:", COL_FG_CYAN);
             print("  Диск:      Disk #"); print_u64(st.drive_idx as u64); println("");
             print("  Всего:     "); print_u64(st.total_kb); println(" KB");
             print("  Занято:    "); print_u64(st.used_kb); println(" KB");
@@ -857,10 +1169,23 @@ fn cmd_fs_mkfs() {
                 s.cwd_inode = ROOT_INODE;
             }
             explorer::refresh();
-            println_colored("Диск отформатирован в LutumFS v2.0 (/System, /Users, /Docs)!", COL_FG_GREEN);
+            println_colored("Диск отформатирован в LutumFS v3.0 (/System, /Users, /Docs)!", COL_FG_GREEN);
         }
         Err(e) => {
             print_colored("Ошибка форматирования: ", COL_FG_RED);
+            println(e);
+        }
+    }
+}
+
+fn cmd_fs_fsck() {
+    match lutumfs::fsck() {
+        Ok(()) => {
+            explorer::refresh();
+            println_colored("Проверка LutumFS завершена: битовая карта восстановлена.", COL_FG_GREEN);
+        }
+        Err(e) => {
+            print_colored("Ошибка проверки: ", COL_FG_RED);
             println(e);
         }
     }
@@ -1018,7 +1343,7 @@ fn print_test_status(passed: bool) {
 pub fn run_self_tests() {
     println_colored("Запуск самодиагностики ядра LutumOS...", COL_FG_CYAN);
     let mut passed = 0u64;
-    let total = 19u64;
+    let total = 21u64;
 
     print("  1. CPU Long Mode, Paging & IF   ... ");
     let r1 = {
@@ -1186,8 +1511,17 @@ pub fn run_self_tests() {
     let r13 = {
         let nvmes = nvme::list_drives();
         if !nvmes.is_empty() {
-            let mut sec = [0u8; 512];
-            nvme::read_sector(0, &mut sec).is_ok()
+            // Повторяем чтение несколько раз: контроллер может быть не готов сразу.
+            let mut ok = false;
+            for _ in 0..10 {
+                let mut sec = [0u8; 512];
+                if nvme::read_sector(0, &mut sec).is_ok() {
+                    ok = true;
+                    break;
+                }
+                crate::sched::yield_now();
+            }
+            ok
         } else {
             false
         }
@@ -1276,7 +1610,7 @@ pub fn run_self_tests() {
             ptr::copy(src.as_ptr(), src.as_mut_ptr().add(8), 32);
         }
         let mut move_ok = true;
-        for i in 8..40 { if src[i] != (i - 8) as u8 { move_ok = false; } }
+        for (offset, i) in (8..40).enumerate() { if src[i] != offset as u8 { move_ok = false; } }
         unsafe {
             ptr::write_bytes(dst.as_mut_ptr(), 0xAB, 16);
         }
@@ -1306,6 +1640,27 @@ pub fn run_self_tests() {
     };
     if r19 { passed += 1; }
     print_test_status(r19);
+
+    print(" 20. Планировщик: spawn/yield/count ... ");
+    let r20 = {
+        let before = crate::sched::task_count();
+        // Запускаем задачу, которая сразу завершается yield-циклом.
+        crate::sched::spawn(|| loop { crate::sched::yield_now(); });
+        let after = crate::sched::task_count();
+        after == before + 1
+    };
+    if r20 { passed += 1; }
+    print_test_status(r20);
+
+    print(" 21. Планировщик: sleep будит задачу ... ");
+    let r21 = {
+        let start = crate::sched::get_ticks();
+        crate::sched::sleep(3);
+        let elapsed = crate::sched::get_ticks().saturating_sub(start);
+        elapsed >= 3
+    };
+    if r21 { passed += 1; }
+    print_test_status(r21);
 
     print("Итог: ");
     let res_col = if passed == total { COL_FG_GREEN } else { COL_FG_RED };

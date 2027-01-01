@@ -3,7 +3,7 @@ use crate::heap::ALLOCATOR;
 use crate::keyboard::{self, Layout};
 use crate::pci::PciDevice;
 use crate::sync::IrqMutex;
-use crate::{pci, pmm, timer};
+use crate::{ata, lutumfs, nvme, pci, pmm, timer};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -70,6 +70,11 @@ fn step_towards(current: u64, target: u64, dt: u64) -> u64 {
     } else {
         current - step
     }
+}
+
+fn push_2digits(s: &mut String, n: u8) {
+    s.push((b'0' + (n / 10) % 10) as char);
+    s.push((b'0' + n % 10) as char);
 }
 
 fn push_u64(s: &mut String, mut n: u64) {
@@ -346,15 +351,24 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             COL_TEXT_MAIN,
         );
 
+        let secs = timer::get_seconds();
         let mut up_str = String::from("Аптайм: ");
-        push_u64(&mut up_str, timer::get_seconds());
-        up_str.push_str(" с (");
+        push_2digits(&mut up_str, (secs / 3600) as u8);
+        up_str.push(':');
+        push_2digits(&mut up_str, ((secs % 3600) / 60) as u8);
+        up_str.push(':');
+        push_2digits(&mut up_str, (secs % 60) as u8);
+        up_str.push_str(" | Тики: ");
         push_u64(&mut up_str, timer::get_ticks());
-        up_str.push_str(" тиков) | ");
+        up_str.push_str(" | Раскладка: ");
         up_str.push_str(match keyboard::get_layout() {
             Layout::En => "EN",
             Layout::Ru => "RU",
         });
+        up_str.push_str(" | Диски ATA:");
+        push_u64(&mut up_str, ata::list_drives().len() as u64);
+        up_str.push_str(" NVMe:");
+        push_u64(&mut up_str, nvme::list_drives().len() as u64);
         draw_text_clipped(
             canvas,
             sys_card.x + 12,
@@ -364,6 +378,76 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect) {
             COL_TEXT_MUTED,
         );
         cur_y += sys_h + 8;
+    }
+
+    // Карточка хранилища: LutumFS и диски
+    let fs_h = if inner.h < 360 { 70 } else { 84 };
+    if cur_y + fs_h + 40 <= inner.y + inner.h {
+        let fs_card = Rect::new(inner.x, cur_y, inner.w, fs_h);
+        canvas.fill_rounded_rect(fs_card, 5, COL_CARD_BG);
+        canvas.draw_rect_outline(fs_card, 1, COL_CARD_BORDER);
+
+        draw_text_clipped(
+            canvas,
+            fs_card.x + 12,
+            fs_card.y + 7,
+            fs_card.w - 24,
+            "Хранилище (LutumFS v3)",
+            COL_CYAN,
+        );
+
+        if let Ok(st) = lutumfs::stats() {
+            let total_mb = st.total_kb / 1024;
+            let used_mb = st.used_kb / 1024;
+            let mut line1 = String::from("Диск #");
+            push_u64(&mut line1, st.drive_idx as u64);
+            line1.push_str(": ");
+            push_u64(&mut line1, used_mb);
+            line1.push_str(" / ");
+            push_u64(&mut line1, total_mb);
+            line1.push_str(" MB занято");
+            draw_text_clipped(
+                canvas,
+                fs_card.x + 12,
+                fs_card.y + 25,
+                fs_card.w - 24,
+                &line1,
+                COL_TEXT_MAIN,
+            );
+
+            draw_progress_bar_permille(
+                canvas,
+                Rect::new(fs_card.x + 12, fs_card.y + 42, fs_card.w - 24, 8),
+                (st.used_kb * 1000) / st.total_kb.max(1),
+                COL_YELLOW,
+            );
+
+            let mut line2 = String::from("Файлов: ");
+            push_u64(&mut line2, st.file_count as u64);
+            line2.push_str(" | Папок: ");
+            push_u64(&mut line2, st.dir_count as u64);
+            line2.push_str(" | Свободно: ");
+            push_u64(&mut line2, st.free_kb / 1024);
+            line2.push_str(" MB");
+            draw_text_clipped(
+                canvas,
+                fs_card.x + 12,
+                fs_card.y + 56,
+                fs_card.w - 24,
+                &line2,
+                COL_TEXT_MUTED,
+            );
+        } else {
+            draw_text_clipped(
+                canvas,
+                fs_card.x + 12,
+                fs_card.y + 25,
+                fs_card.w - 24,
+                "LutumFS не смонтирована",
+                COL_TEXT_MUTED,
+            );
+        }
+        cur_y += fs_h + 8;
     }
 
     // Карточка устройств на шине PCI (занимает всю оставшуюся высоту окна)

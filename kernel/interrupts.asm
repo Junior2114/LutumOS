@@ -183,13 +183,23 @@ syscall_isr:
     push r14
     push r15
 
+    ; Вся обработка идёт с селекторами данных ядра и с DF=0.
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    cld
+
     mov rdi, rsp
     call rust_syscall_handler
 
-    ; Возвращаем селекторы данных пользователя (rax на стеке цел)
+    ; Возвращаем селекторы данных пользователя (rax на стеке цел).
+    ; В ring 3 все сегментные регистры данных — пользовательские, DF=0.
     mov ax, 0x23
     mov ds, ax
     mov es, ax
+    mov fs, ax
+    mov gs, ax
+    cld
 
     pop r15
     pop r14
@@ -228,6 +238,9 @@ enter_user:
     mov ax, 0x23                ; USER_DATA_SEL (0x20 | 3)
     mov ds, ax
     mov es, ax
+    mov fs, ax
+    mov gs, ax
+    cld
 
     push qword 0x23             ; SS
     push rsi                    ; RSP

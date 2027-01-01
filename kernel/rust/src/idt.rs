@@ -1,7 +1,7 @@
 use crate::fatal;
 use crate::io::outb;
 use crate::sync::SyncCell;
-use crate::{keyboard, mouse, serial, terminal, timer, user};
+use crate::{keyboard, mouse, sched, serial, terminal, timer, user};
 
 const IDT_ENTRIES: usize = 256;
 const KERNEL_CODE_SEG: u16 = 0x08;
@@ -145,7 +145,10 @@ pub extern "C" fn rust_syscall_handler(frame: &mut InterruptFrame) {
 #[no_mangle]
 pub extern "C" fn rust_irq_handler(frame: &InterruptFrame) {
     match frame.int_no {
-        32 => timer::tick(),
+        32 => {
+            timer::tick();
+            sched::tick();
+        }
         33 => keyboard::handle_irq(),
         44 => mouse::handle_irq(),
         _ => {}

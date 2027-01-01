@@ -193,6 +193,12 @@ impl KernelAllocator {
     }
 }
 
+impl Default for KernelAllocator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 unsafe impl GlobalAlloc for KernelAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let mut alloc = self.inner.lock();
@@ -203,7 +209,7 @@ unsafe impl GlobalAlloc for KernelAllocator {
 
         // Если места в куче не хватило — расширяем кучу новыми страницами из PMM
         let needed_bytes = layout.size().max(layout.align()) + 64;
-        let pages = ((needed_bytes + PAGE_SIZE as usize - 1) / PAGE_SIZE as usize).max(16);
+        let pages = needed_bytes.div_ceil(PAGE_SIZE as usize).max(16);
         drop(alloc);
 
         if let Some(new_region) = pmm::alloc_contiguous_frames(pages) {

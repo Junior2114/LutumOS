@@ -7,6 +7,7 @@ pub mod ata;
 pub mod lutumfs;
 pub mod nvme;
 pub mod desktop;
+pub mod editor;
 pub mod explorer;
 pub mod fatal;
 pub mod font;
@@ -19,6 +20,8 @@ pub mod keyboard;
 pub mod mouse;
 pub mod pci;
 pub mod pmm;
+pub mod rtc;
+pub mod sched;
 pub mod serial;
 pub mod sync;
 pub mod syscall;
@@ -44,12 +47,19 @@ pub extern "C" fn kmain() -> ! {
     nvme::init();
     lutumfs::init();
     explorer::init();
+    editor::init();
     sysmon::init();
 
     if let Some((width, height)) = graphics::init() {
         mouse::init(width, height);
         desktop::init(width, height);
     }
+
+    // Кооперативный планировщик: регистрируем текущую (idle) задачу и
+    // запускаем две фоновые задачи для демонстрации многозадачности.
+    sched::init();
+    sched::spawn(demo_task_a);
+    sched::spawn(demo_task_b);
 
     // Демонстрация: запускаем пользовательскую программу в ring 3.
     // Она работает до sti: прерывания в ring 3 запрещены, управление
@@ -61,19 +71,44 @@ pub extern "C" fn kmain() -> ! {
     }
 
     loop {
-        let mut term_dirty = terminal::take_dirty();
+        let mut ui_dirty = terminal::take_dirty() | explorer::take_dirty() | editor::take_dirty();
         while let Some(ev) = keyboard::pop_event() {
-            if desktop::is_terminal_open() && terminal::handle_key_event(ev) {
-                term_dirty = true;
-            }
+            if desktop::is_terminal_open() {
+                if terminal::handle_key_event(ev) {
+                    ui_dirty = true;
+                }
+            } else if desktop::is_explorer_input_active() {
+                if explorer::handle_key_event(ev) {
+                    ui_dirty = true;
+                }
+            } else if desktop::is_editor_input_active()
+                && editor::handle_key_event(ev) {
+                    ui_dirty = true;
+                }
         }
 
         let (mx, my, left_btn, wheel_delta, mouse_changed) = mouse::take_state();
-        desktop::render(mx, my, left_btn, wheel_delta, mouse_changed, term_dirty);
+        desktop::render(mx, my, left_btn, wheel_delta, mouse_changed, ui_dirty);
+
+        sched::yield_now();
 
         unsafe {
             asm!("hlt", options(nomem, nostack));
         }
+    }
+}
+
+fn demo_task_a() {
+    serial::write_str("[sched] task A started\n");
+    loop {
+        sched::yield_now();
+    }
+}
+
+fn demo_task_b() {
+    serial::write_str("[sched] task B started\n");
+    loop {
+        sched::yield_now();
     }
 }
 
@@ -86,6 +121,8 @@ fn panic(info: &PanicInfo) -> ! {
 // Rust-циклы здесь опасны: LLVM может сам превратить цикл в вызов memcpy
 // и получить бесконечную рекурсию.
 
+/// # Safety
+/// `dest` and `src` must be valid for `n` bytes and must not overlap.
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     asm!(
@@ -98,6 +135,8 @@ pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut
     dest
 }
 
+/// # Safety
+/// `dest` and `src` must be valid for `n` bytes; overlap is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     if n == 0 {
@@ -128,6 +167,8 @@ pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mu
     dest
 }
 
+/// # Safety
+/// `s` must be valid for writes of `n` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn memset(s: *mut u8, c: i32, n: usize) -> *mut u8 {
     asm!(
@@ -140,6 +181,8 @@ pub unsafe extern "C" fn memset(s: *mut u8, c: i32, n: usize) -> *mut u8 {
     s
 }
 
+/// # Safety
+/// `s1` and `s2` must be valid for reads of `n` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn memcmp(s1: *const u8, s2: *const u8, n: usize) -> i32 {
     let mut i = 0;

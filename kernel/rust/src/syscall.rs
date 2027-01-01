@@ -2,7 +2,8 @@
 //! Номера вызовов: rax, аргументы: rdi, rsi, rdx, r10. Результат возвращается в rax.
 //! Отрицательные значения — коды ошибок.
 
-use crate::{lutumfs, pmm, serial, terminal, timer, user, vmm};
+use crate::keyboard::{self, KeyEvent};
+use crate::{lutumfs, pmm, sched, serial, terminal, timer, user, vmm};
 use alloc::vec::Vec;
 
 pub const SYS_WRITE: u64 = 1;
@@ -11,10 +12,14 @@ pub const SYS_GET_TICKS: u64 = 3;
 pub const SYS_MEMINFO: u64 = 4;
 pub const SYS_WRITE_FILE: u64 = 5;
 pub const SYS_READ_FILE: u64 = 6;
+pub const SYS_YIELD: u64 = 7;
+pub const SYS_SLEEP: u64 = 8;
+pub const SYS_GETCHAR: u64 = 9;
 
 pub const E_FAULT: i64 = -1; // неверный указатель пользователя
 pub const E_INVAL: i64 = -2; // неверный аргумент или ошибка ФС
 pub const E_NOSPC: i64 = -3; // файл слишком большой
+pub const E_AGAIN: i64 = -4; // ресурс временно недоступен
 
 const MAX_WRITE_LEN: u64 = 4096;
 const MAX_PATH_LEN: u64 = 256;
@@ -23,7 +28,7 @@ fn user_bytes<'a>(ptr: u64, len: u64, max_len: u64) -> Result<&'a [u8], i64> {
     if len > max_len {
         return Err(E_INVAL);
     }
-    if !vmm::is_user_range(ptr, len as usize) {
+    if !vmm::is_user_readable(ptr, len as usize) {
         return Err(E_FAULT);
     }
     Ok(unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) })
@@ -42,6 +47,15 @@ pub fn dispatch(num: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
         SYS_MEMINFO => sys_meminfo(a1),
         SYS_WRITE_FILE => sys_write_file(a1, a2, a3, a4),
         SYS_READ_FILE => sys_read_file(a1, a2, a3, a4),
+        SYS_YIELD => {
+            sched::yield_now();
+            0
+        }
+        SYS_SLEEP => {
+            sched::sleep(a1);
+            0
+        }
+        SYS_GETCHAR => sys_getchar(),
         _ => E_INVAL as u64,
     }
 }
@@ -103,8 +117,8 @@ fn sys_read_file(path_ptr: u64, path_len: u64, buf_ptr: u64, buf_len: u64) -> u6
         Ok(s) => s,
         Err(e) => return e as u64,
     };
-    if buf_len > lutumfs::MAX_FILE_SIZE as u64 {
-        return E_NOSPC as u64;
+    if buf_len == 0 || buf_len > lutumfs::MAX_FILE_SIZE as u64 {
+        return E_INVAL as u64;
     }
     if !vmm::is_user_range(buf_ptr, buf_len as usize) {
         return E_FAULT as u64;
@@ -113,10 +127,23 @@ fn sys_read_file(path_ptr: u64, path_len: u64, buf_ptr: u64, buf_len: u64) -> u6
         Ok(d) => d,
         Err(_) => return E_INVAL as u64,
     };
-    let copy_len = data.len().min(buf_len as usize);
+    // Буфер меньше файла: не обрезаем молча, сообщаем об ошибке.
+    if data.len() > buf_len as usize {
+        return E_NOSPC as u64;
+    }
+    let copy_len = data.len();
     unsafe {
         core::ptr::copy_nonoverlapping(data.as_ptr(), buf_ptr as *mut u8, copy_len);
     }
     copy_len as u64
 }
 
+
+/// getchar() — прочитать один символ из буфера клавиатуры.
+/// Возвращает код символа (u64) или E_AGAIN, если очередь пуста.
+fn sys_getchar() -> u64 {
+    match keyboard::pop_event() {
+        Some(KeyEvent::Char(ch)) => ch as u64,
+        _ => E_AGAIN as u64,
+    }
+}

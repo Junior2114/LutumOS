@@ -4,7 +4,7 @@
 
 use crate::pmm::{self, PAGE_SIZE};
 use crate::sync::IrqMutex;
-use crate::vmm::{self, PAGE_PRESENT, PAGE_USER, PAGE_WRITABLE};
+use crate::vmm::{self, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
 
 /// Виртуальный адрес загрузки пользовательской программы (1 ГБ).
 /// Модель кода x86-64 требует адреса в пределах 2 ГБ.
@@ -45,21 +45,27 @@ fn ensure_loaded() -> Option<UserImage> {
         return None;
     }
 
-    let flags = PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
+    // Код: только чтение и исполнение из ring 3 (без WRITABLE и без NX).
+    // Страница под стеком не отображена и служит защитной страницей.
+    let code_flags = PAGE_USER;
+    // Данные и стек: запись разрешена, исполнение запрещено (NX).
+    let data_flags = PAGE_WRITABLE | PAGE_USER | PAGE_NX;
 
-    let code_pages = (USER_BIN.len() + PAGE_SIZE as usize - 1) / PAGE_SIZE as usize;
+    let code_pages = USER_BIN.len().div_ceil(PAGE_SIZE as usize);
     for i in 0..code_pages {
         let phys = pmm::alloc_frame()?;
         let virt = USER_BASE + (i as u64) * PAGE_SIZE;
-        if !vmm::map_page(virt, phys, flags) {
+        if !vmm::map_page(virt, phys, code_flags) {
             return None;
         }
+        // Пишем образ по физическому адресу через identity-отображение:
+        // страница кода для ring 3 только для чтения.
         unsafe {
             let start = i * PAGE_SIZE as usize;
             let end = (start + PAGE_SIZE as usize).min(USER_BIN.len());
             core::ptr::copy_nonoverlapping(
                 USER_BIN.as_ptr().add(start),
-                virt as *mut u8,
+                phys as *mut u8,
                 end - start,
             );
         }
@@ -69,7 +75,7 @@ fn ensure_loaded() -> Option<UserImage> {
     for i in 0..stack_pages {
         let phys = pmm::alloc_frame()?;
         let virt = USER_STACK_BASE + (i as u64) * PAGE_SIZE;
-        if !vmm::map_page(virt, phys, flags) {
+        if !vmm::map_page(virt, phys, data_flags) {
             return None;
         }
     }

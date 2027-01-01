@@ -29,5 +29,5 @@ pub fn get_ticks() -> u64 {
 
 pub fn get_seconds() -> u64 {
     let hz = TICK_HZ.load(Ordering::Relaxed);
-    if hz == 0 { 0 } else { get_ticks() / hz }
+    get_ticks().checked_div(hz).unwrap_or(0)
 }

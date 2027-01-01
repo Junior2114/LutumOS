@@ -96,6 +96,13 @@ pub fn init(width: usize, height: usize) {
         let _ = mouse_read(); // ACK (0xFA)
         let mouse_id = mouse_read();
 
+        // Повышаем частоту опроса и разрешение для более плавного курсора.
+        set_sample_rate(200);
+        mouse_write(0xE8);
+        let _ = mouse_read();
+        mouse_write(0x03);
+        let _ = mouse_read();
+
         let mut m = MOUSE.lock();
         m.max_x = (width as i32 - 1).max(1);
         m.max_y = (height as i32 - 1).max(1);

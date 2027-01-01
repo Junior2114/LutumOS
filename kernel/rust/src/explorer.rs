@@ -1,4 +1,5 @@
 use crate::graphics::{Canvas, Color, Rect};
+use crate::keyboard::KeyEvent;
 use crate::lutumfs::{self, EntryKind, FileEntry, ROOT_INODE};
 use crate::sync::IrqMutex;
 use crate::timer;
@@ -13,6 +14,7 @@ const COL_ROW_SELECTED: Color = Color::rgb(20, 115, 100);
 const COL_BTN_BG: Color = Color::rgb(32, 45, 60);
 const COL_BTN_GREEN: Color = Color::rgb(22, 138, 108);
 const COL_BTN_RED: Color = Color::rgb(165, 52, 48);
+const COL_BTN_BLUE: Color = Color::rgb(40, 116, 166);
 
 const COL_TEXT_MAIN: Color = Color::rgb(236, 240, 241);
 const COL_TEXT_MUTED: Color = Color::rgb(149, 165, 166);
@@ -36,6 +38,10 @@ struct ExplorerState {
     last_area: Rect,
     free_kb: u64,
     dirty: bool,
+    rename_active: bool,
+    rename_input: String,
+    rename_target: Option<(u16, String)>,
+    rename_error: String,
 }
 
 static EXPLORER: IrqMutex<ExplorerState> = IrqMutex::new(ExplorerState {
@@ -54,6 +60,10 @@ static EXPLORER: IrqMutex<ExplorerState> = IrqMutex::new(ExplorerState {
     last_area: Rect::new(0, 0, 620, 440),
     free_kb: 0,
     dirty: true,
+    rename_active: false,
+    rename_input: String::new(),
+    rename_target: None,
+    rename_error: String::new(),
 });
 
 pub fn init() {
@@ -155,8 +165,125 @@ fn load_preview_locked(st: &mut ExplorerState, idx: usize) {
     }
 }
 
+fn toolbar_rects(area: Rect) -> (Rect, Rect, Rect, Rect, Rect, Rect, Rect) {
+    let toolbar = Rect::new(area.x + 1, area.y, area.w - 2, 34);
+    (
+        Rect::new(toolbar.x + 8, toolbar.y + 5, 76, 24),
+        Rect::new(toolbar.x + 90, toolbar.y + 5, 82, 24),
+        Rect::new(toolbar.x + 178, toolbar.y + 5, 82, 24),
+        Rect::new(toolbar.x + 266, toolbar.y + 5, 78, 24),
+        Rect::new(toolbar.x + 350, toolbar.y + 5, 86, 24),
+        Rect::new(toolbar.x + 442, toolbar.y + 5, 122, 24),
+        Rect::new(toolbar.x + 570, toolbar.y + 5, 88, 24),
+    )
+}
+
+fn rename_dialog(area: Rect) -> Rect {
+    let w = (area.w - 60).clamp(300, 430);
+    let h = 166;
+    Rect::new(
+        area.x + (area.w - w) / 2,
+        area.y + (area.h - h) / 2,
+        w,
+        h,
+    )
+}
+
+fn rename_buttons(dialog: Rect) -> (Rect, Rect) {
+    let ok = Rect::new(dialog.x + dialog.w - 178, dialog.y + dialog.h - 34, 78, 24);
+    let cancel = Rect::new(dialog.x + dialog.w - 92, dialog.y + dialog.h - 34, 78, 24);
+    (ok, cancel)
+}
+
+fn cancel_rename() {
+    let mut st = EXPLORER.lock();
+    st.rename_active = false;
+    st.rename_target = None;
+    st.rename_error.clear();
+    st.rename_input.clear();
+    st.dirty = true;
+}
+
+fn confirm_rename() {
+    let (cwd, old, new_name) = {
+        let st = EXPLORER.lock();
+        match (&st.rename_target, st.rename_input.trim()) {
+            (Some((cwd, old)), new) => (*cwd, old.clone(), String::from(new)),
+            _ => return,
+        }
+    };
+    match lutumfs::rename_entry_in(cwd, &old, &new_name) {
+        Ok(()) => {
+            refresh();
+            let mut st = EXPLORER.lock();
+            st.rename_active = false;
+            st.rename_target = None;
+            st.rename_error.clear();
+            st.rename_input.clear();
+            st.status_msg = String::from("Переименовано: ");
+            st.status_msg.push_str(&old);
+            st.status_msg.push_str(" -> ");
+            st.status_msg.push_str(&new_name);
+            if let Some(pos) = st.entries.iter().position(|f| f.name == new_name) {
+                load_preview_locked(&mut st, pos);
+            }
+            st.dirty = true;
+        }
+        Err(e) => {
+            let mut st = EXPLORER.lock();
+            st.rename_error = String::from(e);
+            st.dirty = true;
+        }
+    }
+}
+
+pub fn handle_key_event(ev: KeyEvent) -> bool {
+    let mut st = EXPLORER.lock();
+    if !st.rename_active {
+        return false;
+    }
+    match ev {
+        KeyEvent::LayoutChanged(_) => {
+            st.dirty = true;
+            true
+        }
+        KeyEvent::Char('\n') => {
+            drop(st);
+            confirm_rename();
+            true
+        }
+        KeyEvent::Char('\x1B') => {
+            st.rename_active = false;
+            st.rename_target = None;
+            st.rename_error.clear();
+            st.rename_input.clear();
+            st.dirty = true;
+            true
+        }
+        KeyEvent::Char('\x08') => {
+            if st.rename_input.pop().is_some() {
+                st.rename_error.clear();
+                st.dirty = true;
+            }
+            true
+        }
+        KeyEvent::Char(ch) if !ch.is_control() => {
+            if st.rename_input.chars().count() < 120 {
+                st.rename_input.push(ch);
+                st.rename_error.clear();
+                st.dirty = true;
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 pub fn scroll_at(mx: i32, my: i32, wheel_delta: i32) {
     let mut st = EXPLORER.lock();
+    if st.rename_active {
+        return;
+    }
     if !st.last_area.contains(mx, my) || wheel_delta == 0 {
         return;
     }
@@ -178,14 +305,25 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
         return false;
     }
 
-    let toolbar = Rect::new(area.x + 1, area.y, area.w - 2, 34);
+    {
+        let st = EXPLORER.lock();
+        if st.rename_active {
+            drop(st);
+            let dialog = rename_dialog(area);
+            let (ok, cancel) = rename_buttons(dialog);
+            if ok.contains(mx, my) {
+                confirm_rename();
+            } else if cancel.contains(mx, my) {
+                cancel_rename();
+            }
+            return true;
+        }
+    }
+
     let addr_bar = Rect::new(area.x + 1, area.y + 34, area.w - 2, 26);
 
-    let btn_up = Rect::new(toolbar.x + 8, toolbar.y + 5, 76, 24);
-    let btn_new_file = Rect::new(toolbar.x + 90, toolbar.y + 5, 82, 24);
-    let btn_new_dir = Rect::new(toolbar.x + 178, toolbar.y + 5, 82, 24);
-    let btn_del = Rect::new(toolbar.x + 266, toolbar.y + 5, 78, 24);
-    let btn_refresh = Rect::new(toolbar.x + 350, toolbar.y + 5, 86, 24);
+    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) =
+        toolbar_rects(area);
 
     if btn_up.contains(mx, my) {
         let mut st = EXPLORER.lock();
@@ -288,6 +426,37 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
         return true;
     }
 
+    if btn_rename.contains(mx, my) {
+        let mut st = EXPLORER.lock();
+        let target = st
+            .selected_idx
+            .and_then(|i| st.entries.get(i).map(|f| (st.cwd_inode, f.name.clone())));
+        if let Some((cwd, name)) = target {
+            st.rename_active = true;
+            st.rename_input.clear();
+            st.rename_target = Some((cwd, name));
+            st.rename_error.clear();
+            st.dirty = true;
+        }
+        return true;
+    }
+
+    if btn_editor.contains(mx, my) {
+        let target = {
+            let st = EXPLORER.lock();
+            st.selected_idx.and_then(|i| {
+                st.entries
+                    .get(i)
+                    .filter(|f| f.kind == EntryKind::File)
+                    .map(|f| (st.cwd_inode, f.name.clone()))
+            })
+        };
+        if let Some((cwd, name)) = target {
+            crate::editor::open_path(cwd, &name);
+        }
+        return true;
+    }
+
     let status_h = 24;
     let body_y = addr_bar.y + addr_bar.h;
     let body_h = (area.h - 34 - 26 - status_h).max(40);
@@ -327,7 +496,7 @@ pub fn handle_click(mx: i32, my: i32) -> bool {
     false
 }
 
-pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, _blink_on: bool) {
+pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, blink_on: bool) {
     canvas.set_clip(area.inset(1, 1));
 
     let mut st = EXPLORER.lock();
@@ -340,14 +509,17 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, _blink_on: b
         COL_BORDER,
     );
 
-    let btn_up = Rect::new(toolbar.x + 8, toolbar.y + 5, 76, 24);
-    let btn_new_file = Rect::new(toolbar.x + 90, toolbar.y + 5, 82, 24);
-    let btn_new_dir = Rect::new(toolbar.x + 178, toolbar.y + 5, 82, 24);
-    let btn_del = Rect::new(toolbar.x + 266, toolbar.y + 5, 78, 24);
-    let btn_refresh = Rect::new(toolbar.x + 350, toolbar.y + 5, 86, 24);
+    let (btn_up, btn_new_file, btn_new_dir, btn_del, btn_refresh, btn_rename, btn_editor) =
+        toolbar_rects(area);
 
     let has_selection = st.selected_idx.is_some();
+    let selection_is_file = st
+        .selected_idx
+        .and_then(|i| st.entries.get(i))
+        .map(|f| f.kind == EntryKind::File)
+        .unwrap_or(false);
     let can_go_up = st.cwd_inode != ROOT_INODE;
+    let rename_active = st.rename_active;
 
     let draw_btn = |c: &mut Canvas, r: Rect, label: &str, base_col: Color, enabled: bool| {
         let hovered = enabled && r.contains(mx, my);
@@ -377,6 +549,8 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, _blink_on: b
     draw_btn(canvas, btn_new_dir, "+ Папка", COL_BTN_BG, true);
     draw_btn(canvas, btn_del, "Удалить", COL_BTN_RED, has_selection);
     draw_btn(canvas, btn_refresh, "Обновить", COL_BTN_BG, true);
+    draw_btn(canvas, btn_rename, "Переименовать", COL_BTN_BG, has_selection);
+    draw_btn(canvas, btn_editor, "Редактор", COL_BTN_BLUE, selection_is_file);
 
     let addr_bar = Rect::new(area.x + 1, area.y + 34, area.w - 2, 26);
     canvas.fill_rect(addr_bar, Color::rgb(15, 20, 27));
@@ -556,6 +730,87 @@ pub fn draw_into(canvas: &mut Canvas, area: Rect, mx: i32, my: i32, _blink_on: b
         &status_line,
         COL_TEXT_MUTED,
     );
+
+    if rename_active {
+        canvas.fill_rect_alpha(area, Color::rgb(4, 8, 12), 150);
+        let dialog = rename_dialog(area);
+        canvas.fill_rounded_rect(dialog, 8, COL_PANEL_BG);
+        canvas.draw_rounded_rect_outline(dialog, 8, 1, COL_BORDER);
+
+        canvas.draw_text(dialog.x + 14, dialog.y + 12, "Переименовать", COL_CYAN, 1);
+        let old_name = st
+            .rename_target
+            .as_ref()
+            .map(|(_, n)| n.as_str())
+            .unwrap_or("");
+        if !old_name.is_empty() {
+            let mut was = String::from("Было: ");
+            was.push_str(old_name);
+            draw_text_clipped(
+                canvas,
+                dialog.x + 14,
+                dialog.y + 32,
+                dialog.w - 28,
+                &was,
+                COL_YELLOW,
+            );
+        }
+        draw_text_clipped(
+            canvas,
+            dialog.x + 14,
+            dialog.y + 50,
+            dialog.w - 28,
+            "Новое имя (Enter — ОК, Esc — отмена)",
+            COL_TEXT_MUTED,
+        );
+
+        let input_rect = Rect::new(dialog.x + 14, dialog.y + 72, dialog.w - 28, 28);
+        canvas.fill_rounded_rect(input_rect, 4, Color::rgb(10, 15, 21));
+        canvas.draw_rounded_rect_outline(input_rect, 4, 1, COL_CYAN);
+        draw_text_clipped(
+            canvas,
+            input_rect.x + 8,
+            input_rect.y + 7,
+            input_rect.w - 16,
+            &st.rename_input,
+            COL_TEXT_MAIN,
+        );
+        if blink_on {
+            let tw = (st.rename_input.chars().count() as i32) * 8;
+            let cx = input_rect.x + 8 + tw;
+            if cx < input_rect.x + input_rect.w - 8 {
+                canvas.fill_rect(Rect::new(cx, input_rect.y + 7, 2, 14), COL_CYAN);
+            }
+        }
+
+        if !st.rename_error.is_empty() {
+            draw_text_clipped(
+                canvas,
+                dialog.x + 14,
+                dialog.y + 106,
+                dialog.w - 28,
+                &st.rename_error,
+                Color::rgb(255, 107, 107),
+            );
+        }
+
+        let (ok, cancel) = rename_buttons(dialog);
+        let draw_btn = |c: &mut Canvas, r: Rect, label: &str, base: Color| {
+            let bg = if r.contains(mx, my) {
+                Color::rgb(
+                    base.r().saturating_add(18),
+                    base.g().saturating_add(18),
+                    base.b().saturating_add(18),
+                )
+            } else {
+                base
+            };
+            c.fill_rounded_rect(r, 4, bg);
+            c.draw_text(r.x + 8, r.y + 4, label, COL_TEXT_MAIN, 1);
+        };
+        draw_btn(canvas, ok, "ОК", COL_BTN_GREEN);
+        draw_btn(canvas, cancel, "Отмена", COL_BTN_BG);
+    }
 
     canvas.reset_clip();
 }

@@ -111,7 +111,7 @@ pub fn init_from_e820() {
             let end_addr = region.base.saturating_add(region.length);
 
             if end_addr > start_addr {
-                let first_frame = ((start_addr + PAGE_SIZE - 1) / PAGE_SIZE) as usize;
+                let first_frame = start_addr.div_ceil(PAGE_SIZE) as usize;
                 let last_frame = ((end_addr / PAGE_SIZE) as usize).min(MAX_FRAMES);
 
                 for frame in first_frame..last_frame {
